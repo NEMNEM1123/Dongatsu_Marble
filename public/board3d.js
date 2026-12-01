@@ -1,0 +1,946 @@
+// Three.js 3D 보드. board.js(2D)와 같은 인터페이스를 낸다.
+// 모델은 art/build_assets.py(Blender)가 만든 assets/models.glb 를 쓴다.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { h, won } from './dom.js';
+import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, isOwnable } from './shared/tiles.js';
+import { rentFor } from './shared/rules.js';
+
+// ───────── 배치 ─────────
+
+const W = 1.2; // 변에 놓인 칸의 폭
+const D = 1.85; // 변에 놓인 칸의 깊이이자 모서리 한 변
+const HALF = (2 * D + 9 * W) / 2;
+const INNER = HALF - D;
+const TILE_H = 0.24;
+const TOP = TILE_H; // 칸 윗면 높이
+const GAP = 0.045;
+const PPU = 200; // 칸 글자 텍스처의 해상도 (단위당 픽셀)
+const STEP_MS = 150;
+const DICE_SIZE = 0.78;
+const FONT = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
+const TYPE_COLORS = {
+  start: '#7bc04f', card: '#f2b705', factory: '#8d6e63', util: '#607d8b', island: '#7b8494',
+  festival: '#e5484d', bike: '#3f7fd0', tax: '#5f6b7a',
+};
+
+/**
+ * 칸 하나의 위치와 영역. 글자는 모두 화면 아래쪽을 향하게 두고,
+ * 모델이 글자를 가리지 않도록 위·아래 변은 글자를 앞(+z)에, 좌우 변은 글자를 안쪽에 둔다.
+ */
+function layout(i) {
+  const side = Math.floor(i / 10);
+  const k = i % 10;
+  const edge = HALF - D / 2;
+  const along = HALF - D - W * (k - 0.5);
+  if (k === 0) {
+    const [x, z] = [[edge, edge], [-edge, edge], [-edge, -edge], [edge, -edge]][side];
+    return { x, z, w: D, d: D, label: [0, 0.65, D, 0.55], art: [0, -0.24, 1.62, 1.22] };
+  }
+  if (side === 0 || side === 2) {
+    return {
+      x: side === 0 ? along : -along, z: side === 0 ? edge : -edge, w: W, d: D,
+      label: [0, 0.535, W, 0.78], art: [0, -0.39, 1.1, 1.02],
+    };
+  }
+  const outer = side === 1 ? -1 : 1; // 왼쪽 변은 바깥이 -x
+  return {
+    x: outer * edge, z: side === 1 ? along : -along, w: D, d: W,
+    label: [-outer * 0.435, 0, 0.98, W], art: [outer * 0.49, 0, 0.84, 1.08],
+  };
+}
+
+const LAYOUT = Array.from({ length: BOARD_SIZE }, (_, i) => layout(i));
+
+// ───────── 작은 도우미 ─────────
+
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+
+function canvasTexture(canvas, anisotropy) {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = anisotropy;
+  return texture;
+}
+
+function makeCanvas(width, height) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width);
+  canvas.height = Math.round(height);
+  return canvas;
+}
+
+/** 폭에 맞춰 글자 크기를 줄여 쓴다 */
+function fitText(ctx, text, x, y, maxWidth, size, weight = 800) {
+  let px = size;
+  ctx.font = `${weight} ${px}px ${FONT}`;
+  while (ctx.measureText(text).width > maxWidth && px > 12) {
+    px -= 1;
+    ctx.font = `${weight} ${px}px ${FONT}`;
+  }
+  ctx.fillText(text, x, y);
+}
+
+/** 칸 이름을 최대 두 줄로 */
+function splitName(ctx, name, maxWidth, size) {
+  ctx.font = `800 ${size}px ${FONT}`;
+  if (ctx.measureText(name).width <= maxWidth || !name.includes(' ')) return [name];
+  const words = name.split(' ');
+  let best = null;
+  for (let cut = 1; cut < words.length; cut++) {
+    const lines = [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+    const longest = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    if (!best || longest < best.longest) best = { lines, longest };
+  }
+  return best.lines;
+}
+
+function drawTileFace(canvas, tile, spec, { label, owner }) {
+  const ctx = canvas.getContext('2d');
+  const { width, height } = canvas;
+  const accent = tile.type === 'prop' ? GROUPS[tile.group].color : TYPE_COLORS[tile.type];
+  const base = ctx.createLinearGradient(0, 0, 0, height);
+  base.addColorStop(0, '#fffdf6');
+  base.addColorStop(1, '#fbeccb');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, width, height);
+
+  // 모델이 놓이는 자리의 은은한 색 받침
+  const [ax, az, aw, ad] = spec.art;
+  const cx = (ax + spec.w / 2) * PPU;
+  const cy = (az + spec.d / 2) * PPU;
+  const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, (Math.max(aw, ad) / 2) * PPU);
+  glow.addColorStop(0, `${accent}77`);
+  glow.addColorStop(1, `${accent}00`);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  const [lx, lz, lw, ld] = spec.label;
+  const x = (lx - lw / 2 + spec.w / 2) * PPU + 9;
+  const y = (lz - ld / 2 + spec.d / 2) * PPU + 7;
+  const w = lw * PPU - 18;
+  const hgt = ld * PPU - 16;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, hgt, 18);
+  ctx.fillStyle = owner ?? '#ffffff';
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = accent;
+  ctx.fillRect(x, y, w, 15);
+  ctx.restore();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = owner ? '#ffffff' : `${accent}aa`;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const middle = x + w / 2;
+  const size = tile.id % 10 === 0 ? 50 : 45;
+  const lines = splitName(ctx, tile.name, w - 12, size);
+  const rows = [...lines.map((text) => ({ text, size, weight: 800 })), ...(label ? [{ text: label, size: 38, weight: 800 }] : [])];
+  const room = hgt - 22;
+  const wanted = rows.reduce((sum, row) => sum + row.size * 1.14, 0);
+  if (wanted > room) for (const row of rows) row.size = Math.floor((row.size * room) / wanted);
+  const total = rows.reduce((sum, row) => sum + row.size * 1.14, 0);
+  let cursor = y + 15 + (hgt - 15 - total) / 2;
+  for (const row of rows) {
+    ctx.fillStyle = owner ? '#ffffff' : row.weight === 800 ? '#4a240c' : '#9a5a1c';
+    fitText(ctx, row.text, middle, cursor + row.size * 0.6, w - 12, row.size, row.weight);
+    cursor += row.size * 1.14;
+  }
+}
+
+/** 보드 안쪽 바닥: 체크 식탁보와 로고 */
+function floorTexture(anisotropy) {
+  const size = 2048;
+  const canvas = makeCanvas(size, size);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#f8e7c4';
+  ctx.fillRect(0, 0, size, size);
+  const step = size / 16;
+  ctx.fillStyle = 'rgba(214, 96, 52, .11)';
+  for (let i = 0; i < 16; i += 2) {
+    ctx.fillRect(i * step, 0, step, size);
+    ctx.fillRect(0, i * step, size, step);
+  }
+  ctx.strokeStyle = 'rgba(150, 82, 30, .55)';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(46, 46, size - 92, size - 92);
+  ctx.lineWidth = 4;
+  ctx.setLineDash([22, 18]);
+  ctx.strokeRect(78, 78, size - 156, size - 156);
+  ctx.setLineDash([]);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const logo = (text, y, px) => {
+    ctx.font = `900 ${px}px ${FONT}`;
+    ctx.lineWidth = px * 0.2;
+    ctx.strokeStyle = '#5a2e12';
+    ctx.strokeText(text, size / 2, y + px * 0.05);
+    ctx.lineWidth = px * 0.11;
+    ctx.strokeStyle = '#fffaf0';
+    ctx.strokeText(text, size / 2, y);
+    const fill = ctx.createLinearGradient(0, y - px / 2, 0, y + px / 2);
+    fill.addColorStop(0, '#ffab2e');
+    fill.addColorStop(1, '#d9480f');
+    ctx.fillStyle = fill;
+    ctx.fillText(text, size / 2, y);
+  };
+  logo('돈가스 부루마블', size * 0.45, 214);
+  return canvasTexture(canvas, anisotropy);
+}
+
+function dieMaterials(anisotropy) {
+  const spots = {
+    1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]],
+    4: [[-1, -1], [1, -1], [-1, 1], [1, 1]], 5: [[-1, -1], [1, -1], [0, 0], [-1, 1], [1, 1]],
+    6: [[-1, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [1, 1]],
+  };
+  // BoxGeometry 면 순서: +x, -x, +y, -y, +z, -z
+  return [1, 6, 2, 5, 3, 4].map((value) => {
+    const canvas = makeCanvas(256, 256);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fffaf0';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = value === 1 ? '#e0452c' : '#5a2e12';
+    for (const [dx, dy] of spots[value]) {
+      ctx.beginPath();
+      ctx.arc(128 + dx * 62, 128 + dy * 62, value === 1 ? 36 : 25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return new THREE.MeshStandardMaterial({ map: canvasTexture(canvas, anisotropy), roughness: 0.3 });
+  });
+}
+
+/** 값 v의 면이 위를 보는 회전 */
+const DIE_UP = {
+  1: [0, 0, Math.PI / 2], 6: [0, 0, -Math.PI / 2], 2: [0, 0, 0],
+  5: [Math.PI, 0, 0], 3: [-Math.PI / 2, 0, 0], 4: [Math.PI / 2, 0, 0],
+};
+
+// ───────── 보드 ─────────
+
+export async function createBoard3D(stage, diceRoot, onTileClick) {
+  // WebGL을 못 쓰면 여기서 예외가 나고 2D 보드로 넘어간다
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  const anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const draco = new DRACOLoader().setDecoderPath('/vendor/three/draco/');
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  let gltf;
+  try {
+    [gltf] = await Promise.all([
+      loader.loadAsync('/assets/models.glb'),
+      document.fonts?.ready,
+    ]);
+  } catch (error) {
+    renderer.dispose();
+    throw error;
+  } finally {
+    draco.dispose();
+  }
+
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.38;
+  pmrem.dispose();
+
+  scene.add(new THREE.HemisphereLight('#fff6e6', '#b98a5e', 1.05));
+  const sun = new THREE.DirectionalLight('#fff1d8', 2.1);
+  sun.position.set(-7, 15, 8);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -11;
+  sun.shadow.camera.right = sun.shadow.camera.top = 11;
+  sun.shadow.camera.near = 4;
+  sun.shadow.camera.far = 36;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
+  sun.shadow.radius = 3;
+  scene.add(sun);
+
+  const shadowed = (object, { cast = true, receive = true } = {}) => {
+    object.traverse((child) => {
+      if (!child.isMesh) return;
+      child.castShadow = cast;
+      child.receiveShadow = receive;
+    });
+    return object;
+  };
+
+  // ── 모델 ──
+  const sizes = new Map();
+  function model(name) {
+    const source = gltf.scene.getObjectByName(name);
+    if (!source) throw new Error(`모델이 없어요: ${name}`);
+    if (!sizes.has(name)) sizes.set(name, new THREE.Box3().setFromObject(source).getSize(new THREE.Vector3()));
+    const object = shadowed(source.clone(true));
+    object.position.set(0, 0, 0);
+    return { object, size: sizes.get(name) };
+  }
+
+  const tints = new Map();
+  /** 'tint' 재질 부분만 주인 색으로 바꾼다 */
+  function paint(object, color) {
+    object.traverse((child) => {
+      if (!child.isMesh) return;
+      const original = child.userData.original ?? child.material;
+      if (original.name !== 'dm_tint') return;
+      child.userData.original = original;
+      const key = `${original.uuid}:${color}`;
+      if (!tints.has(key)) {
+        const material = original.clone();
+        material.color.set(color);
+        tints.set(key, material);
+      }
+      child.material = tints.get(key);
+    });
+  }
+
+  // ── 식탁과 바닥 ──
+  const table = new THREE.Mesh(
+    new RoundedBoxGeometry(HALF * 2 + 0.7, 0.55, HALF * 2 + 0.7, 4, 0.22),
+    new THREE.MeshStandardMaterial({ color: '#8a4f22', roughness: 0.55 }));
+  table.position.y = -0.285;
+  table.receiveShadow = true;
+  scene.add(table);
+
+  const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.22 }));
+  shadowCatcher.rotation.x = -Math.PI / 2;
+  shadowCatcher.position.y = -0.58;
+  shadowCatcher.receiveShadow = true;
+  scene.add(shadowCatcher);
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(INNER * 2 - 0.1, INNER * 2 - 0.1),
+    new THREE.MeshStandardMaterial({ map: floorTexture(anisotropy), roughness: 0.92 }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = 0.002;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  // ── 가운데 장식 ──
+  function decorate(name, x, z, scale, yaw = 0) {
+    const { object } = model(name);
+    const group = new THREE.Group();
+    group.add(object);
+    group.position.set(x, 0, z);
+    group.scale.setScalar(scale);
+    group.rotation.y = yaw;
+    scene.add(group);
+    return group;
+  }
+  const mascot = decorate('mascot', 0, -2.5, 1.5);
+  decorate('card', -2.4, -2.2, 1.15, 0.2);
+  decorate('tile39', 2.4, -2.2, 1.1, -0.2);
+  for (const side of [-1, 1]) {
+    decorate('tree', side * 4.45, -4.35, 1.35, side);
+    decorate('tree', side * 3.45, -4.6, 0.9, side * 2);
+    decorate('tree', side * 4.5, 4.4, 0.75, side * 3);
+    decorate('lamp', side * 4.55, -1.35, 1.2);
+  }
+
+  // ── 칸 ──
+  const hitTargets = [];
+  const frameGeometry = (w, d, thickness) => {
+    const rect = (path, hw, hd) => {
+      path.moveTo(-hw, -hd);
+      path.lineTo(hw, -hd);
+      path.lineTo(hw, hd);
+      path.lineTo(-hw, hd);
+      path.closePath();
+      return path;
+    };
+    const shape = rect(new THREE.Shape(), w / 2, d / 2);
+    shape.holes.push(rect(new THREE.Path(), w / 2 - thickness, d / 2 - thickness));
+    const geometry = new THREE.ShapeGeometry(shape);
+    geometry.rotateX(-Math.PI / 2);
+    return geometry;
+  };
+
+  const cells = TILES.map((tile) => {
+    const spec = LAYOUT[tile.id];
+    const w = spec.w - GAP;
+    const d = spec.d - GAP;
+    const group = new THREE.Group();
+    group.position.set(spec.x, 0, spec.z);
+    scene.add(group);
+
+    const accent = tile.type === 'prop' ? GROUPS[tile.group].color : TYPE_COLORS[tile.type];
+    const body = new THREE.Mesh(
+      new RoundedBoxGeometry(w, TILE_H, d, 3, 0.07),
+      new THREE.MeshStandardMaterial({ color: accent, roughness: 0.5 }));
+    body.position.y = TILE_H / 2;
+    body.castShadow = body.receiveShadow = true;
+
+    const canvas = makeCanvas(spec.w * PPU, spec.d * PPU);
+    const texture = canvasTexture(canvas, anisotropy);
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(w - 0.09, d - 0.09),
+      new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85 }));
+    face.rotation.x = -Math.PI / 2;
+    face.position.y = TOP + 0.003;
+    face.receiveShadow = true;
+
+    const ownerFrame = new THREE.Mesh(frameGeometry(w - 0.06, d - 0.06, 0.085), new THREE.MeshBasicMaterial({ toneMapped: false }));
+    ownerFrame.position.y = TOP + 0.009;
+    ownerFrame.visible = false;
+
+    const pickFrame = new THREE.Mesh(
+      frameGeometry(w + 0.03, d + 0.03, 0.11),
+      new THREE.MeshBasicMaterial({ color: '#1c7ed6', transparent: true, depthWrite: false, toneMapped: false }));
+    pickFrame.position.y = TOP + 0.018;
+    pickFrame.visible = false;
+
+    group.add(body, face, ownerFrame, pickFrame);
+
+    // 칸 위의 모형
+    const [ax, az, aw, ad] = spec.art;
+    const { object, size } = model(tile.type === 'card' ? 'card' : `tile${tile.id}`);
+    const fit = Math.min((aw * 0.97) / size.x, (ad * 0.97) / size.z, (tile.id % 10 === 0 ? 1.45 : 1) / size.y);
+    const art = new THREE.Group();
+    art.add(object);
+    art.position.set(ax, TOP, az);
+    art.scale.setScalar(fit);
+    group.add(art);
+
+    for (const target of [body, face, art]) {
+      target.traverse((child) => {
+        child.userData.tileId = tile.id;
+      });
+      hitTargets.push(target);
+    }
+    return { tile, spec, group, body, accent, canvas, texture, ownerFrame, pickFrame, art, fit, store: null, signature: '', picked: false };
+  });
+
+  /** 가게를 지으면 요리는 앞으로 줄이고 뒤에 가게를 세운다 */
+  function setStore(cell, level, color) {
+    const [ax, az, aw, ad] = cell.spec.art;
+    if (cell.store && cell.store.userData.level !== level) {
+      cell.group.remove(cell.store);
+      cell.store = null;
+    }
+    if (!level) {
+      cell.art.position.set(ax, TOP, az);
+      cell.art.scale.setScalar(cell.fit);
+      return;
+    }
+    if (!cell.store) {
+      const { object, size } = model(`store${level}`);
+      const scale = Math.min((aw * (0.7 + level * 0.1)) / size.x, (0.62 + level * 0.22) / size.y);
+      const store = new THREE.Group();
+      store.add(object);
+      store.scale.setScalar(scale);
+      store.position.set(ax, TOP, az - ad * 0.18);
+      store.userData = { level, scale, born: performance.now() };
+      store.traverse((child) => {
+        child.userData.tileId = cell.tile.id;
+      });
+      cell.group.add(store);
+      cell.store = store;
+    }
+    paint(cell.store, color);
+    cell.art.position.set(ax + aw * 0.17, TOP, az + ad * 0.27);
+    cell.art.scale.setScalar(cell.fit * 0.54);
+  }
+
+  // ───────── 움직임 ─────────
+
+  const tweens = new Set();
+  /** update(0..1)를 ms 동안 부른다. 탭이 가려져 화면 갱신이 멈춰도 끝난다 */
+  function tween(ms, update, key) {
+    for (const other of tweens) if (key && other.key === key) other.finish(false);
+    return new Promise((resolve) => {
+      const item = {
+        key,
+        start: performance.now(),
+        step(now) {
+          const t = Math.min(1, (now - item.start) / ms);
+          update(t);
+          if (t >= 1) item.finish(false);
+        },
+        finish(complete = true) {
+          if (!tweens.delete(item)) return;
+          clearTimeout(item.timer);
+          if (complete) update(1);
+          resolve();
+        },
+      };
+      item.timer = setTimeout(() => item.finish(), ms + 250);
+      tweens.add(item);
+    });
+  }
+
+  // ───────── 말 ─────────
+
+  const pieces = new Map(); // 플레이어 번호 → 말
+
+  function nameTag(name, color) {
+    const canvas = makeCanvas(384, 96);
+    const ctx = canvas.getContext('2d');
+    ctx.font = `800 46px ${FONT}`;
+    const width = Math.min(372, ctx.measureText(name).width + 52);
+    ctx.beginPath();
+    ctx.roundRect((384 - width) / 2, 10, width, 76, 38);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    fitText(ctx, name, 192, 51, width - 30, 46);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: canvasTexture(canvas, anisotropy), depthTest: false, transparent: true, toneMapped: false,
+    }));
+    sprite.scale.set(1.9, 0.475, 1);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+
+  const arrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.17, 0.32, 4),
+    new THREE.MeshStandardMaterial({ roughness: 0.3, emissiveIntensity: 0.35 }));
+  arrow.rotation.x = Math.PI;
+  arrow.visible = false;
+  scene.add(arrow);
+  let turnPiece = null;
+
+  function piece(player) {
+    let item = pieces.get(player.id);
+    const label = `${player.name}\n${player.color}`;
+    if (item && item.label !== label) {
+      scene.remove(item.root);
+      item = null;
+    }
+    if (!item) {
+      const { object } = model('pawn');
+      paint(object, player.color);
+      const figure = new THREE.Group();
+      figure.add(object);
+      const tag = nameTag(player.name, player.color);
+      tag.position.y = 1.3;
+      tag.visible = false;
+      const root = new THREE.Group();
+      root.add(figure, tag);
+      scene.add(root);
+      item = { root, figure, tag, label, tile: null, slot: new THREE.Vector3(), color: player.color, moving: false };
+      pieces.set(player.id, item);
+    }
+    return item;
+  }
+
+  /** 한 칸에 모인 말들의 자리. 여럿이면 4개씩 두 줄 */
+  function slot(tileId, index, count) {
+    const spec = LAYOUT[tileId];
+    const [ax, az, aw, ad] = spec.art;
+    const columns = Math.min(count, count > 4 ? Math.ceil(count / 2) : count);
+    const rows = Math.ceil(count / columns);
+    const row = Math.floor(index / columns);
+    const inRow = row === rows - 1 ? count - row * columns : columns;
+    const dx = (index % columns - (inRow - 1) / 2) * Math.min(0.38, (aw - 0.12) / Math.max(1, columns - 1));
+    const dz = ad * 0.3 - (rows - 1 - row) * 0.42;
+    const scale = count > 4 ? 0.62 : count > 2 ? 0.74 : 0.86;
+    return { position: new THREE.Vector3(spec.x + ax + dx, TOP, spec.z + az + dz), scale };
+  }
+
+  /** 말들을 지금 칸의 자리로 보낸다 */
+  function arrange(instant = false) {
+    const byTile = new Map();
+    for (const [id, item] of [...pieces].sort((a, b) => a[0] - b[0])) {
+      if (item.tile === null || !item.root.visible) continue;
+      if (!byTile.has(item.tile)) byTile.set(item.tile, []);
+      byTile.get(item.tile).push([id, item]);
+    }
+    for (const [tileId, list] of byTile) {
+      list.forEach(([id, item], index) => {
+        if (item.moving) return;
+        const { position, scale } = slot(tileId, index, list.length);
+        item.slot.copy(position);
+        const from = item.root.position.clone();
+        const fromScale = item.figure.scale.x;
+        if (instant || !item.placed) {
+          item.root.position.copy(position);
+          item.figure.scale.setScalar(scale);
+          item.placed = true;
+        } else if (from.distanceToSquared(position) > 1e-6 || fromScale !== scale) {
+          tween(220, (t) => {
+            item.root.position.lerpVectors(from, position, ease(t));
+            item.figure.scale.setScalar(THREE.MathUtils.lerp(fromScale, scale, ease(t)));
+          }, `piece${id}`);
+        }
+      });
+    }
+  }
+
+  function place(player, tileId) {
+    const item = piece(player);
+    item.tile = tileId;
+    item.root.visible = true;
+    arrange();
+  }
+
+  async function hop(player, to, height, ms) {
+    const item = piece(player);
+    const from = item.root.position.clone();
+    const fromScale = item.figure.scale.x;
+    const target = slot(to, 0, 1);
+    item.moving = true;
+    item.tile = to;
+    await tween(ms, (t) => {
+      item.root.position.lerpVectors(from, target.position, t);
+      item.root.position.y += Math.sin(Math.PI * t) * height;
+      const squash = reducedMotion ? 0 : Math.max(0, Math.abs(t - 0.5) * 2 - 0.7) * 0.5;
+      const scale = THREE.MathUtils.lerp(fromScale, target.scale, t);
+      item.figure.scale.set(scale * (1 + squash * 0.6), scale * (1 - squash), scale * (1 + squash * 0.6));
+    }, `piece${player.id}`);
+    item.figure.scale.setScalar(target.scale);
+    item.moving = false;
+  }
+
+  // ───────── 주사위 ─────────
+
+  const dieGeometry = new RoundedBoxGeometry(DICE_SIZE, DICE_SIZE, DICE_SIZE, 4, 0.13);
+  const faces = dieMaterials(anisotropy);
+  // RoundedBoxGeometry 는 BoxGeometry 의 면 묶음을 그대로 쓴다
+  const dice = [-1, 1].map((side) => {
+    const die = new THREE.Mesh(dieGeometry, faces);
+    die.castShadow = die.receiveShadow = true;
+    die.visible = false;
+    die.userData.rest = new THREE.Vector3(side * 0.72, DICE_SIZE / 2 + 0.01, 0.75);
+    scene.add(die);
+    return die;
+  });
+
+  const restRotation = (value, yaw) => new THREE.Quaternion()
+    .setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw)
+    .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...DIE_UP[value])));
+
+  let shownDice = '';
+  function diceText(values) {
+    diceRoot.textContent = values[0] ? `🎲 ${values[0]} + ${values[1]} = ${values[0] + values[1]}` : '';
+  }
+
+  function showDice(values) {
+    diceText(values);
+    const key = values.join();
+    if (key === shownDice) return;
+    shownDice = key;
+    dice.forEach((die, i) => {
+      die.visible = Boolean(values[i]);
+      if (!die.visible) return;
+      die.position.copy(die.userData.rest);
+      die.quaternion.copy(restRotation(values[i], (i ? 1 : -1) * 0.22));
+    });
+  }
+
+  async function rollDice(values) {
+    diceRoot.textContent = '';
+    shownDice = values.join();
+    await Promise.all(dice.map((die, i) => {
+      const rest = die.userData.rest;
+      const final = restRotation(values[i], (Math.random() - 0.5) * 0.9);
+      const axis = new THREE.Vector3(Math.random() - 0.5, Math.random() * 0.4, Math.random() - 0.5).normalize();
+      const turns = (reducedMotion ? 0 : 2.5 + Math.random()) * Math.PI * 2;
+      const start = new THREE.Vector3(rest.x + (i ? 2.6 : -2.6), 3.4, rest.z + 1.8);
+      die.visible = true;
+      return tween(950 + i * 90, (t) => {
+        const glide = 1 - (1 - t) ** 3;
+        die.position.lerpVectors(start, rest, glide);
+        // 두 번 튕기며 가라앉는다
+        const bounce = t < 0.45 ? (1 - (t / 0.45) ** 2) * start.y
+          : t < 0.78 ? Math.sin(((t - 0.45) / 0.33) * Math.PI) * 0.75
+            : Math.sin(((t - 0.78) / 0.22) * Math.PI) * 0.2;
+        die.position.y = rest.y + Math.max(0, bounce);
+        const spin = new THREE.Quaternion().setFromAxisAngle(axis, turns * (1 - glide));
+        die.quaternion.copy(spin.multiply(final));
+      }, `die${i}`);
+    }));
+    diceText(values);
+    await new Promise((resolve) => setTimeout(resolve, 380));
+  }
+
+  // ───────── 카메라 ─────────
+
+  const camera = new THREE.PerspectiveCamera(27, 1, 1, 200);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enablePan = false;
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.12;
+  // 글자가 읽히도록 좌우 회전은 조금만
+  controls.minAzimuthAngle = -Math.PI / 5;
+  controls.maxAzimuthAngle = Math.PI / 5;
+  controls.minPolarAngle = 0.02;
+  controls.maxPolarAngle = Math.PI * 0.32;
+
+  let topView = false;
+
+  const boardPoints = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) =>
+    [-0.5, 0.45].map((y) => new THREE.Vector3(sx * (HALF + 0.3), y, sz * (HALF + 0.3)))));
+
+  /** 보드 전체가 화면에 꽉 차는 위치로 카메라를 놓는다 */
+  function frameBoard() {
+    const portrait = camera.aspect < 1.05;
+    const polar = topView ? 0.02 : portrait ? 0.42 : 0.57;
+    const back = new THREE.Vector3(0, Math.cos(polar), Math.sin(polar));
+    const up = new THREE.Vector3(0, Math.sin(polar), -Math.cos(polar));
+    const forward = back.clone().negate();
+    const target = new THREE.Vector3();
+    const tanY = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const tanX = tanY * camera.aspect;
+    let distance = 40;
+    const probe = new THREE.Vector3();
+    for (let pass = 0; pass < 8; pass++) {
+      const eye = target.clone().addScaledVector(back, distance);
+      let [minX, maxX, minY, maxY] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const point of boardPoints) {
+        probe.subVectors(point, eye);
+        const depth = probe.dot(forward);
+        const x = probe.x / depth / tanX;
+        const y = probe.dot(up) / depth / tanY;
+        [minX, maxX, minY, maxY] = [Math.min(minX, x), Math.max(maxX, x), Math.min(minY, y), Math.max(maxY, y)];
+      }
+      target.addScaledVector(up, ((minY + maxY) / 2) * tanY * distance);
+      distance *= Math.max((maxX - minX) / 2, (maxY - minY) / 2) * 1.015;
+    }
+    controls.target.copy(target);
+    camera.position.copy(target).addScaledVector(back, distance);
+    controls.minDistance = distance * 0.45;
+    controls.maxDistance = distance * 1.25;
+    controls.update();
+    anchorHud();
+  }
+
+  /** 조작 패널의 아랫변을 안쪽 바닥의 앞 가장자리에 맞춘다. 가까운 줄의 칸을 가리지 않는다 */
+  function anchorHud() {
+    camera.updateMatrixWorld();
+    const { y } = screenOf(new THREE.Vector3(0, TOP, INNER - 0.1));
+    stage.style.setProperty('--hud-floor', `${Math.round(stage.clientHeight - y)}px`);
+  }
+
+  const topButton = h('button', {
+    type: 'button',
+    class: 'btn small',
+    onclick: () => {
+      topView = !topView;
+      topButton.textContent = topView ? '비스듬히 보기' : '위에서 보기';
+      frameBoard();
+    },
+  }, '위에서 보기');
+  const tip = h('div', { class: 'stage-tip', hidden: true });
+  stage.append(renderer.domElement, h('div', { class: 'camera-buttons' },
+    h('button', { type: 'button', class: 'btn small', onclick: () => frameBoard() }, '시점 초기화'), topButton), tip);
+  renderer.domElement.setAttribute('role', 'img');
+  renderer.domElement.setAttribute('aria-label', '3D 게임 보드. 키보드로 칸을 고르려면 2D 보기를 사용하세요.');
+
+  let lastSize = '';
+  function resize() {
+    const { clientWidth: width, clientHeight: height } = stage;
+    if (!width || !height || `${width}x${height}` === lastSize) return;
+    lastSize = `${width}x${height}`;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    frameBoard();
+  }
+  new ResizeObserver(resize).observe(stage);
+
+  // 좁은 화면에서는 조작 패널이 보드 아래로 내려가므로 그만큼 자리를 비운다
+  const hud = stage.querySelector('.center');
+  if (hud) new ResizeObserver(() => stage.style.setProperty('--hud-height', `${hud.offsetHeight + 8}px`)).observe(hud);
+
+  /** 3D 좌표를 stage 안의 픽셀 좌표로 */
+  function screenOf(position) {
+    const v = position.clone().project(camera);
+    return { x: ((v.x + 1) / 2) * stage.clientWidth, y: ((1 - v.y) / 2) * stage.clientHeight };
+  }
+
+  // ───────── 고르기 ─────────
+
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  function tileAt(event) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.intersectObjects(hitTargets.concat(cells.flatMap((c) => c.store ?? [])), true)[0];
+    return hit?.object.userData.tileId ?? null;
+  }
+
+  let hovered = null;
+  let pressed = null;
+  let game = null;
+
+  function tipText(id) {
+    const tile = TILES[id];
+    const owner = game?.owner[id] ?? -1;
+    if (owner >= 0) return `${tile.name} · ${game.players[owner].name} 소유`;
+    if (isOwnable(tile)) return `${tile.name} · ${won(tile.price)}`;
+    return tile.name;
+  }
+
+  renderer.domElement.addEventListener('pointerdown', (event) => {
+    pressed = { x: event.clientX, y: event.clientY };
+  });
+  renderer.domElement.addEventListener('pointerup', (event) => {
+    // 끌어서 돌린 것은 클릭으로 치지 않는다
+    if (!pressed || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 7) return;
+    const id = tileAt(event);
+    if (id !== null) onTileClick(id);
+  });
+  renderer.domElement.addEventListener('pointermove', (event) => {
+    if (event.pointerType !== 'mouse') return;
+    hovered = event.buttons ? null : tileAt(event);
+    renderer.domElement.classList.toggle('hovering', hovered !== null);
+    tip.hidden = hovered === null;
+    if (hovered === null) return;
+    const rect = stage.getBoundingClientRect();
+    tip.textContent = tipText(hovered);
+    tip.style.left = `${event.clientX - rect.left}px`;
+    tip.style.top = `${event.clientY - rect.top}px`;
+  });
+  renderer.domElement.addEventListener('pointerleave', () => {
+    hovered = null;
+    tip.hidden = true;
+  });
+
+  // ───────── 그리기 ─────────
+
+  renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    for (const item of [...tweens]) item.step(now);
+    for (const cell of cells) {
+      const lift = hovered === cell.tile.id ? 0.1 : 0;
+      cell.group.position.y += (lift - cell.group.position.y) * 0.25;
+      if (cell.pickFrame.visible) {
+        cell.pickFrame.material.opacity = cell.picked ? 1 : 0.35 + 0.35 * (0.5 + 0.5 * Math.sin(now / 220));
+      }
+      if (cell.store) {
+        const age = Math.min(1, (now - cell.store.userData.born) / 450);
+        const pop = 1 + Math.sin(age * Math.PI) * 0.22 - (1 - age) ** 2;
+        cell.store.scale.setScalar(cell.store.userData.scale * Math.max(0.01, pop));
+      }
+    }
+    if (!reducedMotion) {
+      mascot.position.y = Math.abs(Math.sin(now / 620)) * 0.13;
+      mascot.rotation.y = Math.sin(now / 1500) * 0.16;
+    }
+    arrow.visible = Boolean(turnPiece?.root.visible);
+    if (arrow.visible) {
+      arrow.position.copy(turnPiece.root.position);
+      arrow.position.y += 1.72 + (reducedMotion ? 0 : Math.sin(now / 240) * 0.09);
+      arrow.rotation.y = now / 600;
+    }
+    controls.update();
+    renderer.render(scene, camera);
+  });
+
+  resize();
+
+  return {
+    showDice,
+    rollDice,
+
+    reset() {
+      for (const item of pieces.values()) scene.remove(item.root);
+      pieces.clear();
+      turnPiece = null;
+      shownDice = '';
+    },
+
+    render(next, { pickable, picked } = {}) {
+      game = next;
+      resize();
+      for (const cell of cells) {
+        const { tile } = cell;
+        const owner = next.owner[tile.id];
+        const color = owner >= 0 ? next.players[owner].color : null;
+        const level = next.level[tile.id];
+        let label = '';
+        if (color && tile.type === 'util') label = '설비';
+        else if (color) label = `통행료 ${won(rentFor(next, tile.id))}`;
+        else if (isOwnable(tile)) label = won(tile.price);
+        else if (tile.type === 'tax') label = won(tile.amount);
+        else if (tile.type === 'festival' && next.pool) label = `기금 ${won(next.pool)}`;
+        const signature = `${label}|${color}|${level}`;
+        if (signature !== cell.signature) {
+          cell.signature = signature;
+          drawTileFace(cell.canvas, tile, cell.spec, { label, owner: color });
+          cell.texture.needsUpdate = true;
+          cell.body.material.color.set(color ?? cell.accent);
+          cell.ownerFrame.visible = Boolean(color);
+          if (color) cell.ownerFrame.material.color.set(color);
+          setStore(cell, level, color);
+        }
+        cell.picked = picked === tile.id;
+        cell.pickFrame.visible = cell.picked || Boolean(pickable?.has(tile.id));
+        cell.pickFrame.material.color.set(cell.picked ? '#0b5cc2' : '#2f9bff');
+        cell.pickFrame.scale.setScalar(cell.picked ? 1.04 : 1);
+      }
+      for (const player of next.players) {
+        const item = piece(player);
+        item.root.visible = !player.bankrupt;
+        item.tile = player.pos;
+        item.tag.visible = false;
+      }
+      arrange();
+      turnPiece = next.phase === 'gameover' ? null : pieces.get(next.turn);
+      if (turnPiece) {
+        turnPiece.tag.visible = true;
+        arrow.material.color.set(turnPiece.color);
+        arrow.material.emissive.set(turnPiece.color);
+      }
+    },
+
+    async move(player, from, to, style) {
+      const item = piece(player);
+      if (item.tile === null) place(player, from);
+      item.root.visible = true;
+      for (const other of pieces.values()) other.tag.visible = false;
+      item.tag.visible = true;
+      turnPiece = item;
+      arrow.material.color.set(item.color);
+      arrow.material.emissive.set(item.color);
+      if (style === 'jump') {
+        await hop(player, to, reducedMotion ? 0 : 3, 700);
+      } else {
+        const direction = style === 'back' ? -1 : 1;
+        let at = from;
+        while (at !== to) {
+          at = (at + direction + BOARD_SIZE) % BOARD_SIZE;
+          const passing = hop(player, at, reducedMotion ? 0 : 0.55, STEP_MS);
+          arrange(); // 떠난 칸의 말들을 다시 정렬
+          await passing;
+        }
+      }
+      arrange();
+    },
+
+    /** 칸 위로 떠오르는 글자 */
+    effect(tileId, text, tone) {
+      const spec = LAYOUT[tileId];
+      const { x, y } = screenOf(new THREE.Vector3(spec.x, 1, spec.z));
+      const el = h('div', { class: `popup ${tone}` }, text);
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      stage.append(el);
+      setTimeout(() => el.remove(), 1600);
+    },
+
+    place,
+  };
+}

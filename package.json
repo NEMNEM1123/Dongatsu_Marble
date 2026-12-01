@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/sync-game.mjs",
+    "art": "blender -b --factory-startup -P art/build_assets.py",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "vitest run",
@@ -13,5 +14,8 @@
   "devDependencies": {
     "vitest": "^5.1.2",
     "wrangler": "^4.169.1"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

@@ -2,7 +2,10 @@
 import { h, won } from './dom.js';
 import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, isOwnable } from './shared/tiles.js';
 
-const ICONS = { start: '🏁', card: '🟡', factory: '🏭', util: '🔧', island: '🍳', festival: '🎉', bike: '🛵', tax: '🧾' };
+const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+
+/** 칸의 렌더 이미지. 황금 소스 칸은 모두 같은 그림 */
+export const tileImage = (tile) => `/assets/img/${tile.type === 'card' ? 'card' : `tile${tile.id}`}.webp`;
 const STEP_MS = 120;
 
 /** 0번이 오른쪽 아래, 반시계 방향. [행, 열] (1부터) */
@@ -15,7 +18,7 @@ export function gridPosition(i) {
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function createBoard(root, onTileClick) {
+export function createBoard(root, diceRoot, onTileClick) {
   const cells = TILES.map((tile) => {
     const [row, column] = gridPosition(tile.id);
     const group = tile.type === 'prop' ? GROUPS[tile.group] : null;
@@ -29,7 +32,8 @@ export function createBoard(root, onTileClick) {
       onclick: () => onTileClick(tile.id),
     },
     h('span', { class: 'band' }),
-    h('span', { class: 'name' }, ICONS[tile.type] ? h('i', {}, ICONS[tile.type]) : null, tile.name),
+    h('img', { class: 'art', src: tileImage(tile), alt: '', draggable: false }),
+    h('span', { class: 'name' }, tile.name),
     price, stores, tokens);
     root.append(el);
     return { el, stores, price, tokens };
@@ -51,7 +55,25 @@ export function createBoard(root, onTileClick) {
 
   const place = (player, tileId) => cells[tileId].tokens.append(piece(player));
 
+  const showDice = (values) => diceRoot.replaceChildren(
+    ...(values[0] ? values.map((v) => h('span', { title: String(v) }, DIE_FACES[v - 1])) : []));
+
   return {
+    showDice,
+
+    async rollDice(values) {
+      diceRoot.classList.add('rolling');
+      for (let i = 0; i < 6; i++) {
+        showDice([1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
+        await sleep(70);
+      }
+      diceRoot.classList.remove('rolling');
+      showDice(values);
+      await sleep(350);
+    },
+
+    effect() {}, // 3D 보드에만 있는 연출
+
     reset() {
       for (const el of pieces.values()) el.remove();
       pieces.clear();

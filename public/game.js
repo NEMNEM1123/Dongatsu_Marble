@@ -1,6 +1,6 @@
 // 게임 화면. 서버(또는 로컬)가 준 상태를 그리고, 누른 행동만 보낸다
 import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.js';
-import { createBoard, sleep } from './board.js';
+import { createBoard, tileImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
 import {
   TILES, GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, BIKE_TILE,
@@ -8,13 +8,11 @@ import {
 } from './shared/tiles.js';
 import { rentFor, totalAssets, saleOf, liquidationValue } from './shared/rules.js';
 
-const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-
 const params = new URLSearchParams(location.search);
 const isLocal = params.has('local');
 const roomCode = (params.get('room') ?? '').toUpperCase();
 
-const board = createBoard($('#board'), onTileClick);
+const board = await openBoard();
 const dialog = $('#info');
 let dialogSticky = false;
 let view = null; // 화면에 그려진 상태
@@ -24,6 +22,45 @@ let busy = false; // 행동을 보내고 답을 기다리는 중
 let bikeTarget = null;
 let clockOffset = 0;
 let queue = Promise.resolve();
+
+// ───────── 보드 ─────────
+
+/** 3D 보드를 띄운다. 2D를 골랐거나 WebGL이 안 되면 평면 보드 */
+async function openBoard() {
+  const wanted = store.get('dm:view', '3d');
+  const toggle = $('#view-toggle');
+  toggle.textContent = wanted === '3d' ? '2D 보기' : '3D 보기';
+  toggle.addEventListener('click', () => {
+    store.set('dm:view', wanted === '3d' ? '2d' : '3d');
+    location.reload(); // 게임은 저장돼 있거나 서버에 있어서 이어진다
+  });
+  const click = (id) => onTileClick(id);
+  if (wanted === '3d') {
+    const stage = $('#stage');
+    const center = $('#center');
+    document.body.classList.add('view-3d');
+    stage.hidden = false;
+    stage.append(center);
+    $('#flat').hidden = true;
+    $('#play').hidden = false; // 크기를 알아야 카메라를 맞출 수 있다
+    try {
+      const { createBoard3D } = await import('./board3d.js');
+      const created = await createBoard3D(stage, $('#dice'), click);
+      $('#loading').remove();
+      $('#play').hidden = true;
+      return created;
+    } catch (error) {
+      console.error(error);
+      toast('3D 보드를 불러오지 못해 2D로 보여 드려요.');
+      document.body.classList.remove('view-3d');
+      $('#board').append(center);
+      stage.remove();
+      $('#flat').hidden = false;
+      $('#play').hidden = true;
+    }
+  }
+  return createBoard($('#board'), $('#dice'), click);
+}
 
 // ───────── 연결 ─────────
 
@@ -164,34 +201,29 @@ async function animate(next) {
   $('#timer').hidden = true;
   for (const event of game.events) {
     if (event.k === 'dice') {
-      const dice = $('#dice');
-      dice.classList.add('rolling');
-      for (let i = 0; i < 6; i++) {
-        drawDice([1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
-        await sleep(70);
-      }
-      dice.classList.remove('rolling');
-      drawDice(event.dice);
-      await sleep(350);
+      $('#message').replaceChildren();
+      await board.rollDice(event.dice);
     } else if (event.k === 'move') {
       await board.move(game.players[event.p], event.from, event.to, event.style);
     } else if (event.k === 'card') {
       const card = CARDS[event.card];
       $('#message').replaceChildren(
-        h('div', { class: 'gold-card' }, h('small', {}, `${game.players[event.p].name}의 황금 소스`), h('b', {}, card.name), h('span', {}, card.text)));
+        h('div', { class: 'gold-card' },
+          h('img', { src: '/assets/img/card.webp', alt: '' }),
+          h('small', {}, `${game.players[event.p].name}의 황금 소스`), h('b', {}, card.name), h('span', {}, card.text)));
       await sleep(1600);
     } else if (event.k === 'rent') {
       $('#message').textContent = `${game.players[event.p].name} → ${game.players[event.to].name} 통행료 ${won(event.amount)}`;
-      await sleep(700);
+      board.effect(event.tile, `-${won(event.amount)}`, 'bad');
+      await sleep(900);
+    } else if (event.k === 'buy' || event.k === 'build') {
+      board.effect(event.tile, event.k === 'buy' ? '구매!' : `${LEVEL_NAMES[game.level[event.tile]]} 오픈!`, 'good');
+      await sleep(500);
     } else if (event.k === 'bankrupt') {
       $('#message').textContent = `💥 ${game.players[event.p].name} 파산!`;
       await sleep(1200);
     }
   }
-}
-
-function drawDice(values) {
-  $('#dice').replaceChildren(...(values[0] ? values.map((v) => h('span', { title: String(v) }, DIE_FACES[v - 1])) : []));
 }
 
 const isMyTurn = () => view.game.phase !== 'gameover' && view.game.turn === view.you;
@@ -213,7 +245,7 @@ function render() {
   board.render(game, { pickable, picked: bikeTarget ?? (game.phase === 'action' ? game.action.tile : null) });
   $('#round').textContent = `${game.round} / ${game.maxRounds} 라운드 · 축제 기금 ${won(game.pool)}`;
   $('#dice').hidden = game.phase === 'gameover';
-  drawDice(game.dice);
+  board.showDice(game.dice);
   renderCenter();
   renderPlayers();
   renderLog();
@@ -273,6 +305,7 @@ function renderCenter() {
     case 'action': {
       const { kind, tile, cost } = game.action;
       const info = TILES[tile];
+      parts.push(h('img', { class: 'offer', src: tileImage(info), alt: '' }));
       if (kind === 'buy') {
         parts.push(h('span', {}, `${info.name} · ${won(cost)}`));
         add(actionButton(`구매 (${won(cost)})`, { type: 'BUY' }, { primary: true }), actionButton('패스', { type: 'PASS' }));
@@ -412,6 +445,7 @@ function showTile(id) {
     }
   }
   showDialog(h('div', {},
+    h('img', { class: 'portrait', src: tileImage(tile), alt: `${tile.name} 3D 이미지` }),
     h('h2', {}, tile.name),
     descriptions[tile.type] ? h('p', {}, descriptions[tile.type]) : null,
     h('table', {}, h('tbody', {}, rows))));

@@ -1,4 +1,6 @@
 node_modules/
 .wrangler/
 public/shared/
+public/vendor/
+__pycache__/
 .dev.vars

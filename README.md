@@ -8,6 +8,7 @@
 ```sh
 npm install
 npm run dev     # http://localhost:8787
+npm run art     # 3D 모델·이미지 다시 만들기 (Blender 필요, 보통은 안 해도 된다)
 npm test        # 단위 테스트
 npm run sim     # dev 서버를 켠 상태에서 통합 점검 (-- --timers 를 붙이면 타이머까지, 약 1분 추가)
 ```
@@ -34,7 +35,34 @@ ADMIN_KEY=12자이상의아무문자열
 | `src/insight-store.js`, `src/insights.js` | 인사이트 저장과 판 통계 수집 |
 | `src/accounts.js` | 입력 검사, 비밀번호 해시 |
 | `public/` | 화면 (빌드 도구 없음). `admin.*`은 개발자 메뉴 |
+| `public/board3d.js` | Three.js 3D 보드 |
+| `public/board.js` | 2D 보드 (3D를 못 쓰는 기기, "2D 보기") |
+| `public/assets/` | 3D 모델(`models.glb`)과 렌더 이미지. `art/`의 결과물이라 직접 고치지 않는다 |
+| `public/vendor/` | 빌드 때 `node_modules`에서 복사하는 three.js |
+| `art/` | 모델과 이미지를 만드는 Blender 파이썬 스크립트 |
 | `public/shared/` | `src/game/`의 자동 복사본. 직접 고치지 않는다 |
+
+## 3D 보드와 아트
+
+모델과 이미지는 외부 에셋 없이 `art/`의 스크립트가 만든다. 결과물은 커밋하므로 배포 환경에는 Blender가 필요 없다.
+
+| 파일 | 내용 |
+|---|---|
+| `art/kit.py` | 기본 도형과 재질. 색은 정점 색이라 텍스처가 없다 |
+| `art/food.py` | 메뉴 23종 |
+| `art/places.py` | 공장·설비·모서리·카드 칸, 가게 3단계, 말, 가운데 장식 |
+| `art/build_assets.py` | GLB 내보내기(Draco 압축)와 이미지 렌더 |
+
+Blender 5.3으로 만들었다. `blender`가 PATH에 없으면 실행 파일 경로로 직접 부른다.
+
+```sh
+blender -b --factory-startup -P art/build_assets.py
+blender -b --factory-startup -P art/build_assets.py -- tile16 pawn   # 이미지 몇 장만
+```
+
+- 모델 이름은 `tile칸번호`, `card`, `store1`~`store3`, `pawn`, `mascot`, `tree`, `lamp`이다.
+- `tint` 재질로 만든 부분은 게임에서 플레이어 색으로 칠한다.
+- 게임 화면의 "2D 보기" 선택은 기기에 저장된다. WebGL을 못 쓰거나 모델을 못 불러오면 자동으로 2D로 바뀐다.
 
 ## 배포
 

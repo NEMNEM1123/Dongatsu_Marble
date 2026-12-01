@@ -4,13 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>돈가스 부루마블 — 게임</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <link rel="icon" href="/assets/img/mascot.webp">
   <link rel="stylesheet" href="/style.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }
+  </script>
 </head>
 <body class="game">
   <header>
     <a href="/" class="brand">돈가스 부루마블</a>
     <span id="status"></span>
+    <button id="view-toggle" class="btn ghost small" type="button">2D 보기</button>
     <button id="leave" class="btn ghost small" type="button">나가기</button>
   </header>
 
@@ -19,7 +23,8 @@
   <main id="waiting" hidden></main>
 
   <main id="play" hidden>
-    <div class="board-wrap"><div id="board" class="board"><div id="center" class="center">
+    <div id="stage" class="stage" hidden><div id="loading" class="loading" role="status"><img src="/assets/img/mascot.webp" alt=""><span>3D 보드를 튀기는 중…</span></div></div>
+    <div id="flat" class="board-wrap"><div id="board" class="board"><div id="center" class="center">
       <div id="round" class="round"></div>
       <div id="dice" class="dice" aria-live="polite"></div>
       <div id="timer" class="timer" hidden><i></i><span></span></div>
