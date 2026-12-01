@@ -107,7 +107,7 @@ async function playToEnd(clients) {
     let type = { roll: 'ROLL', island: 'ROLL', bike: 'ROLL', debt: 'AUTO_SELL' }[game.phase];
     if (game.phase === 'action') type = game.action.kind.toUpperCase(); // buy, build, acquire
     if (game.phase === 'end') type = game.again ? 'ROLL' : 'END';
-    actor.send({ type });
+    actor.send({ type, target: game.action?.targets?.[0] });
     await clients[0].until(() => clients[0].view.game.seq > game.seq, `${type} 처리`);
     assert.ok(++turns < 3000);
   }
@@ -117,7 +117,7 @@ async function playToEnd(clients) {
 // ───────── 정적 자산, 계정 ─────────
 
 for (const path of ['/', '/game.html?local=1', '/admin.html', '/game.js', '/admin.js', '/admin.css', '/style.css',
-  '/shared/rules.js', '/shared/tiles.js', '/shared/rng.js', '/shared/version.js']) {
+  '/tiles-ahead.js', '/card-text.js', '/shared/rules.js', '/shared/tiles.js', '/shared/rng.js', '/shared/version.js']) {
   assert.equal((await fetch(base + path)).status, 200, path);
 }
 assert.equal((await request('me')).status, 401);
@@ -330,7 +330,8 @@ if (checkTimers) {
   await b.until(() => b.view.game.seq > seq, '30초 자동 행동', 36_000);
   step('30초 무응답이면 자동으로 주사위');
 
-  await b.until(() => b.view.game.turn === 1, '자동 턴 종료', 40_000);
+  // 자동으로 굴린 것이 더블이면 같은 사람이 30초를 더 받으므로 넉넉히 기다린다
+  await b.until(() => b.view.game.turn === 1, '자동 턴 종료', 150_000);
   step('후속 선택도 자동 처리되어 턴이 넘어감');
 
   const before = b.view.game.seq;

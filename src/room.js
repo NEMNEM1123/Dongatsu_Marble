@@ -13,7 +13,7 @@ const MAX_MESSAGE = 1024;
 const CLOSE_REPLACED = 4001;
 const CLOSE_GONE = 4004;
 
-const GAME_ACTIONS = new Set(['ROLL', 'PAY_ISLAND', 'USE_ESCAPE', 'BIKE', 'BUY', 'BUILD', 'ACQUIRE', 'PASS', 'END', 'SELL', 'AUTO_SELL']);
+const GAME_ACTIONS = new Set(['ROLL', 'PAY_ISLAND', 'USE_ESCAPE', 'BIKE', 'BUY', 'BUILD', 'ACQUIRE', 'TARGET', 'PASS', 'END', 'SELL', 'AUTO_SELL']);
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -204,7 +204,7 @@ export class Room extends DurableObject {
 
     if (GAME_ACTIONS.has(msg.type)) {
       if (!room.game) throw new RuleError('아직 게임 전이에요.');
-      room.game = applyAction(room.game, { type: msg.type, to: msg.to, tile: msg.tile, levels: msg.levels }, me);
+      room.game = applyAction(room.game, { type: msg.type, to: msg.to, tile: msg.tile, levels: msg.levels, target: msg.target }, me);
       trackStats(room.stats, room.game.events);
       await this.afterAction();
       return;

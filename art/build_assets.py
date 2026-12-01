@@ -14,6 +14,7 @@ sys.path.insert(0, HERE)
 import kit  # noqa: E402
 from emotes import EMOTE_MODELS  # noqa: E402
 from food import FOODS  # noqa: E402
+from landmarks import LANDMARKS  # noqa: E402
 from places import EXTRAS, PLACES  # noqa: E402
 
 OUT = os.path.join(HERE, '..', 'public', 'assets')
@@ -135,6 +136,7 @@ def models():
     table = {f'tile{i}': fn for i, fn in {**FOODS, **PLACES}.items()}
     table.update(EXTRAS)
     table.update(EMOTE_MODELS)  # 이미지만 쓰고 GLB에서는 뺀다. 기존 모델의 시드가 안 바뀌게 맨 뒤에 둔다
+    table.update(LANDMARKS)  # 새 모델은 뒤에 붙여야 앞의 시드(모양)가 그대로다
     return table
 
 
@@ -169,14 +171,15 @@ def main():
     for name in names:
         obj = objects[name]
         obj.hide_render = False
-        if name.startswith('store') or name == 'pawn':
+        tinted = name.startswith(('store', 'landmark')) or name == 'pawn'
+        if tinted:
             tint('#e8651a')
         if name in EMOTE_MODELS:
             frame(cam, [obj], 256, 256, 8, 0, 1.03)
         else:
             frame(cam, [obj], 360, 360, 20 if name in ('mascot', 'pawn') else 31, -14)
         shot(os.path.join(THUMBS, f'{name}.webp'))
-        if name.startswith('store') or name == 'pawn':
+        if tinted:
             untint()
         obj.hide_render = True
 

@@ -6,8 +6,10 @@ import { createChat, bubbleContent } from './chat.js';
 import {
   TILES, GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, BIKE_TILE,
   LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, ACQUIRE_MULTIPLIER, isOwnable,
+  LANDMARK_LEVEL, isLandmarkTile, maxLevelOf, levelCost,
 } from './shared/tiles.js';
-import { rentFor, totalAssets, saleOf, liquidationValue, acquirePrice } from './shared/rules.js';
+import { rentFor, totalAssets, saleOf, liquidationValue, acquirePrice, isProtected } from './shared/rules.js';
+import { cardEventText, targetSummary } from './card-text.js';
 
 const params = new URLSearchParams(location.search);
 const isLocal = params.has('local');
@@ -226,6 +228,14 @@ async function animate(next) {
       $('#message').textContent = `${game.players[event.p].name} → ${game.players[event.to].name} 통행료 ${won(event.amount)}`;
       board.effect(event.tile, `-${won(event.amount)}`, 'bad');
       await sleep(900);
+    } else if (event.k === 'build' && game.level[event.tile] === LANDMARK_LEVEL) {
+      const name = TILES[event.tile].name;
+      $('#message').replaceChildren(
+        h('div', { class: 'gold-card' },
+          h('img', { src: `/assets/img/landmark${event.tile}.webp`, alt: '' }),
+          h('small', {}, `${game.players[event.p].name}의 ${name}`), h('b', {}, '랜드마크 완공!')));
+      board.effect(event.tile, '랜드마크 완공!', 'good');
+      await sleep(2000);
     } else if (event.k === 'buy' || event.k === 'build') {
       board.effect(event.tile, event.k === 'buy' ? '구매!' : `${LEVEL_NAMES[game.level[event.tile]]} 오픈!`, 'good');
       await sleep(500);
@@ -233,12 +243,20 @@ async function animate(next) {
       $('#message').textContent = `${game.players[event.p].name}님이 ${game.players[event.from].name}의 ${TILES[event.tile].name}을(를) 매수! ${won(event.amount)}`;
       board.effect(event.tile, '매수!', 'good');
       await sleep(1100);
+    } else if (['transfer', 'upgrade', 'downgrade'].includes(event.k)) {
+      const { message, popup, tone } = cardEventText(game, event);
+      $('#message').textContent = message;
+      board.effect(event.tile, popup, tone);
+      await sleep(1400);
     } else if (event.k === 'bankrupt') {
       $('#message').textContent = `💥 ${game.players[event.p].name} 파산!`;
       await sleep(1200);
     }
   }
 }
+
+/** 주사위를 굴리기를 기다리는 때. 이때만 앞의 칸 수를 보여 준다 */
+const awaitingRoll = (game) => ['roll', 'island', 'bike'].includes(game.phase) || (game.phase === 'end' && game.again);
 
 const isMyTurn = () => view.game.phase !== 'gameover' && view.game.turn === view.you;
 
@@ -257,6 +275,7 @@ function render() {
     }
   }
   board.render(game, { pickable, picked: bikeTarget ?? (game.phase === 'action' ? game.action.tile : null) });
+  board.showSteps(awaitingRoll(game) ? game.players[game.turn] : null);
   $('#round').textContent = `${game.round} / ${game.maxRounds} 라운드 · 축제 기금 ${won(game.pool)}`;
   $('#dice').hidden = game.phase === 'gameover';
   board.showDice(game.dice);
@@ -287,7 +306,10 @@ function renderCenter() {
   const title = view.local ? `${current.name} 차례` : isMyTurn() ? '내 차례!' : `${current.name} 차례`;
   const parts = [h('b', { class: 'turn-name', style: { '--c': current.color } }, title)];
   const lastCard = game.events.findLast((e) => e.k === 'card');
-  if (lastCard) parts.push(h('span', { class: 'note' }, `황금 소스 「${CARDS[lastCard.card].name}」 ${CARDS[lastCard.card].text}`));
+  // 상대를 고르는 동안은 아래에서 카드를 크게 보여 주므로 요약 줄을 뺀다
+  if (game.phase === 'action' && game.action.kind === 'target') {
+    // 요약 없음
+  } else if (lastCard) parts.push(h('span', { class: 'note' }, `황금 소스 「${CARDS[lastCard.card].name}」 ${CARDS[lastCard.card].text}`));
   else if (game.log.length) parts.push(h('span', { class: 'note' }, game.log.at(-1)));
 
   if (!isMyTurn()) {
@@ -317,9 +339,25 @@ function renderCenter() {
       break;
     }
     case 'action': {
+      if (game.action.kind === 'target') {
+        const { card, targets } = game.action;
+        const { name, text, effect } = CARDS[card];
+        parts.push(
+          h('img', { class: 'offer', src: '/assets/img/card.webp', alt: '' }),
+          h('b', {}, `「${name}」`),
+          h('span', {}, `${text}. 상대를 고르세요.`));
+        add(...targets.map((id) => {
+          const button = actionButton(`${game.players[id].name} (${targetSummary(game, id, effect)})`, { type: 'TARGET', target: id });
+          button.classList.add('target');
+          button.style.setProperty('--c', game.players[id].color);
+          return button;
+        }), actionButton('쓰지 않기', { type: 'PASS' }));
+        break;
+      }
       const { kind, tile, cost, max = 1, owner } = game.action;
       const info = TILES[tile];
-      parts.push(h('img', { class: 'offer', src: tileImage(info), alt: '' }));
+      const landmarkNext = kind === 'build' && game.level[tile] + 1 === LANDMARK_LEVEL;
+      parts.push(h('img', { class: 'offer', src: landmarkNext ? `/assets/img/landmark${tile}.webp` : tileImage(info), alt: '' }));
       if (kind === 'buy') {
         parts.push(h('span', {}, `${info.name} · ${won(cost)}`));
         add(actionButton(`구매 (${won(cost)})`, { type: 'BUY' }, { primary: true }));
@@ -328,11 +366,13 @@ function renderCenter() {
         add(actionButton(`매수 (${won(cost)})`, { type: 'ACQUIRE' }, { primary: true }));
       } else {
         const level = game.level[tile];
-        parts.push(h('span', {}, `${info.name}에 가게 열기`));
+        parts.push(h('span', {}, landmarkNext
+          ? `${info.name}에 랜드마크를 세울까요? 통행료 50배, 남이 사거나 빼앗을 수 없어요.`
+          : `${info.name}에 가게 열기`));
         // 많이 올리는 쪽을 앞에 둔다
         for (let levels = max; levels >= 1; levels--) {
           add(actionButton(
-            `${LEVEL_NAMES[level + levels]}${levels > 1 ? `까지 ${levels}단계` : ' 오픈'} (${won(cost * levels)})`,
+            `${LEVEL_NAMES[level + levels]}${levels > 1 ? `까지 ${levels}단계` : landmarkNext ? ' 건설' : ' 오픈'} (${won(cost * levels)})`,
             { type: 'BUILD', levels }, { primary: levels === max }));
         }
       }
@@ -346,7 +386,8 @@ function renderCenter() {
       add(
         h('div', { class: 'sell-list' }, TILES.filter((t) => game.owner[t.id] === view.you).map((t) => {
           const { what, value } = saleOf(game, t.id);
-          return actionButton(`${t.name} ${what === 'level' ? '가게 1단계' : '땅'} +${won(value)}`, { type: 'SELL', tile: t.id });
+          const label = what === 'land' ? '땅' : isProtected(game, t.id) ? '랜드마크' : '가게 1단계';
+          return actionButton(`${t.name} ${label} +${won(value)}`, { type: 'SELL', tile: t.id });
         })),
         actionButton('알아서 팔기', { type: 'AUTO_SELL' }, { primary: true }));
       break;
@@ -443,7 +484,8 @@ function showTile(id) {
     row('그룹', group.name);
     row('땅값', won(tile.price));
     row('건설비 (1단계)', won(group.buildCost));
-    LEVEL_NAMES.forEach((name, i) => row(`통행료 · ${name}`, won(base * LEVEL_MULTIPLIER[i])));
+    if (isLandmarkTile(id)) row('랜드마크 건설비', won(levelCost(tile, LANDMARK_LEVEL)));
+    LEVEL_NAMES.slice(0, maxLevelOf(id) + 1).forEach((name, i) => row(`통행료 · ${name}`, won(base * LEVEL_MULTIPLIER[i])));
     row('그룹 독점', '땅 통행료 2배');
   } else if (tile.type === 'factory') {
     row('땅값', won(tile.price));
@@ -465,12 +507,17 @@ function showTile(id) {
     if (owner >= 0) {
       row('주인', `${game.players[owner].name} (${LEVEL_NAMES[game.level[id]]})`);
       row('지금 통행료', tile.type === 'util' ? '주사위 합에 따라' : won(rentFor(game, id)));
-      row('지금 매수가', won(acquirePrice(game, id)));
+      row('지금 매수가', isProtected(game, id) ? '매수 불가 (랜드마크)' : won(acquirePrice(game, id)));
     }
   }
+  const built = game.level[id] === LANDMARK_LEVEL;
   showDialog(h('div', {},
-    h('img', { class: 'portrait', src: tileImage(tile), alt: `${tile.name} 3D 이미지` }),
-    h('h2', {}, tile.name),
+    h('img', { class: 'portrait', src: built ? `/assets/img/landmark${id}.webp` : tileImage(tile), alt: `${tile.name} 3D 이미지` }),
+    h('h2', {}, isLandmarkTile(id) ? `★ ${tile.name}` : tile.name),
+    isLandmarkTile(id) ? h('div', { class: 'landmark-info' },
+      built ? null : h('img', { src: `/assets/img/landmark${id}.webp`, alt: '완공하면 이 모습' }),
+      h('p', {}, h('b', {}, '특수 지역'), ' · 본점인 상태로 다시 오면 랜드마크를 지을 수 있어요. ',
+        '랜드마크는 남이 사거나, 황금 소스로 빼앗거나 낮출 수 없어요.')) : null,
     descriptions[tile.type] ? h('p', {}, descriptions[tile.type]) : null,
     h('table', {}, h('tbody', {}, rows)),
     isOwnable(tile) ? h('p', { class: 'hint rule' },

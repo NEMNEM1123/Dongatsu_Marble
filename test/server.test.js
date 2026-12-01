@@ -70,7 +70,7 @@ describe('판 통계', () => {
     let buys = 0;
     let rentTotal = 0;
     for (let i = 0; i < 2000 && game.phase !== 'gameover'; i++) {
-      const action = game.phase === 'action' ? { type: game.action.kind.toUpperCase() } : timeoutAction(game);
+      const action = game.phase === 'action' ? { type: game.action.kind.toUpperCase(), target: game.action.targets?.[0] } : timeoutAction(game);
       if (action.type === 'BUY') buys += 1;
       game = applyAction(game, action);
       rentTotal += game.events.filter((e) => e.k === 'rent').reduce((sum, e) => sum + e.amount, 0);

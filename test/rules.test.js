@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   createGame, applyAction, publicState, timeoutAction, resign, rentFor, totalAssets,
-  autoLiquidate, checkMonopolyWin, acquirePrice, RuleError,
+  autoLiquidate, checkMonopolyWin, acquirePrice, saleOf, liquidationValue, RuleError,
 } from '../src/game/rules.js';
-import { TILES, GROUPS, CARDS, isOwnable } from '../src/game/tiles.js';
+import { TILES, GROUPS, CARDS, LANDMARK_TILES, isOwnable, maxLevelOf } from '../src/game/tiles.js';
 import { rollDie } from '../src/game/rng.js';
 
 const names = ['가', '나', '다', '라', '마', '바', '사', '아'];
@@ -46,7 +46,7 @@ describe('데이터', () => {
     expect(TILES.filter((t) => t.type === 'factory').map((t) => t.id)).toEqual([5, 15, 25, 35]);
     expect(TILES.filter((t) => t.type === 'util').map((t) => t.id)).toEqual([12, 28]);
     expect(TILES.filter((t) => t.type === 'card').map((t) => t.id)).toEqual([2, 7, 17, 22, 33, 36]);
-    expect(CARDS).toHaveLength(12);
+    expect(CARDS).toHaveLength(18);
     expect(GROUPS).toHaveLength(8);
   });
 });
@@ -85,7 +85,7 @@ describe('기본 흐름', () => {
   it('출발을 지나면 월급', () => {
     const s = game();
     s.players[0].pos = 38;
-    expect(act(rig(s, 1, 3), 'ROLL').players[0].money).toBe(220);
+    expect(act(rig(s, 1, 2), 'ROLL').players[0].money).toBe(220); // 1번 칸 도착
   });
 
   it('세금은 축제 기금으로 가고 축제 칸에서 받는다', () => {
@@ -160,6 +160,92 @@ describe('가게 건설', () => {
     expect(arrive(poor).action.max).toBe(1);
     expect(arrive(own(game(), 0, [3], 2)).action.max).toBe(1);
     expect(arrive(own(game(), 0, [3], 3)).phase).toBe('end');
+  });
+});
+
+describe('랜드마크', () => {
+  const arrive = (state) => act(rig(state, 1, 2), 'ROLL');
+  /** 36번에서 1+2를 굴려 39번(전설의 돈가스: 땅값 40, 건설비 20)에 도착 */
+  const toLegend = (owner, level, n = 2) => {
+    const s = own(game(n), owner, [39], level);
+    s.players[0].pos = 36;
+    s.players[0].money = 500;
+    return arrive(s);
+  };
+
+  it('각 줄의 마지막 메뉴 칸 4곳', () => {
+    expect(LANDMARK_TILES).toEqual([9, 19, 29, 39]);
+    for (let side = 0; side < 4; side++) {
+      const props = TILES.slice(side * 10, side * 10 + 10).filter((t) => t.type === 'prop');
+      expect(props.at(-1).id).toBe(LANDMARK_TILES[side]);
+    }
+  });
+
+  it('본점인 상태로 다시 오면 건설비 3배로 짓는다', () => {
+    const s = toLegend(0, 3);
+    expect(s.action).toEqual({ kind: 'build', tile: 39, cost: 60, max: 1 });
+    const next = act(s, 'BUILD');
+    expect(next.level[39]).toBe(4);
+    expect(next.players[0].money).toBe(440);
+  });
+
+  it('아래 단계에서는 한 번에 본점까지만', () => {
+    expect(toLegend(0, 1).action.max).toBe(2);
+    expect(toLegend(0, 2).action).toMatchObject({ cost: 20, max: 1 });
+    expect(() => act(toLegend(0, 2), 'BUILD', { levels: 2 })).toThrow(RuleError);
+  });
+
+  it('돈이 모자라거나, 이미 랜드마크거나, 특수 지역이 아니면 묻지 않는다', () => {
+    const poor = own(game(), 0, [39], 3);
+    Object.assign(poor.players[0], { pos: 36, money: 59 });
+    expect(arrive(poor).phase).toBe('end');
+    expect(toLegend(0, 4).phase).toBe('end');
+    expect(arrive(own(game(), 0, [3], 3)).phase).toBe('end');
+  });
+
+  it('통행료는 50배, 총자산·매각가에는 3배 건설비가 들어간다', () => {
+    const s = own(game(), 0, [39], 4);
+    expect(rentFor(s, 39)).toBe(250);
+    expect(totalAssets(s, 0)).toBe(200 + 40 + 20 * 3 + 60);
+    expect(saleOf(s, 39)).toEqual({ what: 'level', value: 30 });
+    expect(liquidationValue(s, 0)).toBe(20 + 10 * 3 + 30);
+    expect([9, 19, 29].map((id) => rentFor(own(game(), 0, [id], 4), id))).toEqual([100, 150, 200]);
+  });
+
+  it('매수할 수 없다', () => {
+    const s = toLegend(1, 4);
+    expect(s.players[0].money).toBe(250);
+    expect(s.action).toBeNull();
+    expect(toLegend(1, 3).action).toMatchObject({ kind: 'acquire' });
+  });
+
+  it('빼앗기·제보·맞바꾸기 대상에서 빠진다', () => {
+    for (const name of ['레시피 스카우트', '위생 불량 제보', '간판 바꿔 달기']) {
+      const s = own(own(game(), 0, [1], 1), 1, [39], 4);
+      expect(draw(s, name).phase).toBe('end');
+    }
+    const mixed = draw(own(own(game(), 1, [39], 4), 1, [3], 1), '레시피 스카우트');
+    for (let rng = 1; rng <= 20; rng++) {
+      expect(act({ ...mixed, rng }, 'TARGET', { target: 1 }).owner[39]).toBe(1);
+    }
+    // 내 땅이 랜드마크뿐이면 맞바꿀 것이 없다
+    expect(draw(own(own(game(), 0, [39], 4), 1, [3]), '간판 바꿔 달기').phase).toBe('end');
+  });
+
+  it('화재에도 안 타고, 무료 업그레이드로는 지어지지 않는다', () => {
+    expect(draw(own(game(), 0, [39], 4), '튀김 기름 화재').level[39]).toBe(4);
+    expect(draw(own(game(), 0, [39], 3), '신메뉴 대박').level[39]).toBe(3);
+  });
+
+  it('돈이 모자라면 랜드마크는 다른 것을 다 판 뒤에 판다', () => {
+    const s = own(own(game(), 0, [39], 4), 0, [1], 1);
+    s.players[0].money = 0;
+    autoLiquidate(s, 0, 5); // 1번 가게 2 + 1번 땅 3
+    expect(s.owner[1]).toBe(-1);
+    expect(s.level[39]).toBe(4);
+    autoLiquidate(s, 0, 6);
+    expect(s.level[39]).toBe(3);
+    expect(s.players[0].money).toBe(35);
   });
 });
 
@@ -436,6 +522,104 @@ describe('황금 소스 카드', () => {
   });
 });
 
+describe('땅을 건드리는 황금 소스', () => {
+  const ownedBy = (s, p) => s.owner.flatMap((o, i) => (o === p ? [i] : []));
+
+  it('레시피 스카우트: 땅 있는 상대만 고를 수 있고, 가게째 하나를 빼앗는다', () => {
+    const s = draw(own(game(3), 1, [3, 39], 2), '레시피 스카우트');
+    expect(s.phase).toBe('action');
+    expect(s.action).toMatchObject({ kind: 'target', targets: [1] });
+    for (const target of [0, 2, 9, '1', undefined]) expect(() => act(s, 'TARGET', { target })).toThrow(RuleError);
+    const next = act(s, 'TARGET', { target: 1 });
+    const [taken] = ownedBy(next, 0);
+    expect([3, 39]).toContain(taken);
+    expect(next.level[taken]).toBe(2);
+    expect(ownedBy(next, 1)).toHaveLength(1);
+    expect(next.events).toContainEqual({ k: 'transfer', p: 0, from: 1, tile: taken });
+    expect(next.phase).toBe('end');
+    expect(next.players.map((p) => p.money)).toEqual(s.players.map((p) => p.money));
+  });
+
+  it('무작위로 고른다', () => {
+    const picked = new Set();
+    for (let rng = 1; rng <= 40; rng++) {
+      const s = draw(own(game(), 1, [3, 6, 39]), '레시피 스카우트');
+      picked.add(ownedBy(act({ ...s, rng }, 'TARGET', { target: 1 }), 0)[0]);
+    }
+    expect([...picked].sort((a, b) => a - b)).toEqual([3, 6, 39]);
+  });
+
+  it('쓸 상대가 없으면 묻지 않는다', () => {
+    expect(draw(game(), '레시피 스카우트').phase).toBe('end');
+    expect(draw(own(game(), 1, [3]), '위생 불량 제보').phase).toBe('end'); // 가게가 없다
+    expect(draw(own(game(), 1, [3]), '간판 바꿔 달기').phase).toBe('end'); // 내 땅이 없다
+  });
+
+  it('쓰지 않을 수 있고 시간 초과면 넘어간다', () => {
+    const s = draw(own(game(), 1, [3]), '레시피 스카우트');
+    expect(timeoutAction(s)).toEqual({ type: 'PASS' });
+    expect(act(s, 'PASS').owner[3]).toBe(1);
+  });
+
+  it('신메뉴 대박: 본점이 아닌 내 메뉴 땅 하나가 공짜로 1단계', () => {
+    const s = own(own(own(game(), 0, [3], 3), 0, [5]), 0, [39]); // 본점, 공장, 빈 땅
+    const next = draw(s, '신메뉴 대박');
+    expect(next.level[39]).toBe(1);
+    expect(next.level[5]).toBe(0);
+    expect(next.level[3]).toBe(3);
+    expect(next.players[0].money).toBe(200);
+    expect(next.events).toContainEqual({ k: 'upgrade', p: 0, tile: 39 });
+    expect(draw(own(game(), 0, [3], 3), '신메뉴 대박').level[3]).toBe(3);
+  });
+
+  it('위생 불량 제보: 고른 상대의 가게만 1단계 낮춘다', () => {
+    const s = draw(own(own(game(), 1, [3]), 1, [39], 2), '위생 불량 제보');
+    const next = act(s, 'TARGET', { target: 1 });
+    expect(next.level[39]).toBe(1);
+    expect(next.owner[39]).toBe(1);
+    expect(next.level[3]).toBe(0);
+  });
+
+  it('간판 바꿔 달기: 하나씩 맞바꾼다', () => {
+    const s = draw(own(own(game(), 0, [1], 1), 1, [39], 3), '간판 바꿔 달기');
+    const next = act(s, 'TARGET', { target: 1 });
+    expect(next.owner[1]).toBe(1);
+    expect(next.owner[39]).toBe(0);
+    expect([next.level[1], next.level[39]]).toEqual([1, 3]);
+  });
+
+  it('튀김 기름 화재: 내 가게가 낮아지고, 가게가 없으면 아무 일도 없다', () => {
+    expect(draw(own(game(), 0, [39], 2), '튀김 기름 화재').level[39]).toBe(1);
+    expect(draw(own(game(), 0, [39]), '튀김 기름 화재').owner[39]).toBe(0);
+  });
+
+  it('임대 수익 정산: 땅 1칸당 2만', () => {
+    expect(draw(own(game(), 0, [1, 3, 5]), '임대 수익 정산').players[0].money).toBe(206);
+  });
+
+  it('고르는 중에 상대가 기권하면 목록에서 빠지고, 아무도 없으면 넘어간다', () => {
+    const s = draw(own(own(game(3), 1, [3]), 2, [39]), '레시피 스카우트');
+    const one = resign(s, 1);
+    expect(one.action.targets).toEqual([2]);
+    const none = resign(draw(own(game(3), 1, [3]), '레시피 스카우트'), 1);
+    expect(none.action).toBeNull();
+    expect(none.phase).toBe('end');
+  });
+
+  it('빼앗아 독점이 되면 승리, 맞바꾸다 상대가 독점이 되면 상대가 승리', () => {
+    const steal = own(own(game(2, { monopolyWin: true }), 0, [1, 3, 4, 6, 8, 9, 37]), 1, [39]);
+    expect(act(draw(steal, '레시피 스카우트'), 'TARGET', { target: 1 }).result).toMatchObject({ reason: 'monopoly', winner: 0 });
+    const swap = own(own(game(2, { monopolyWin: true }), 1, [1, 3, 4, 6, 8, 9, 11, 37]), 0, [39]);
+    // 상대는 39를 얻는다. 남는 땅 11을 내줄 때만 그룹 3개(분식·치즈·전설)가 그대로 남는다
+    const results = new Set();
+    for (let rng = 1; rng <= 60; rng++) {
+      const next = act({ ...draw(swap, '간판 바꿔 달기'), rng }, 'TARGET', { target: 1 });
+      results.add(next.result ? next.result.winner : 'none');
+    }
+    expect(results.has(1)).toBe(true);
+  });
+});
+
 describe('매각과 파산', () => {
   it('가게 단계(건설비 절반)를 먼저, 싼 것부터 판다', () => {
     const s = own(game(), 0, [1, 39], 1);
@@ -559,6 +743,7 @@ describe('무작위 대전', () => {
         let action = timeoutAction(s);
         if (s.phase === 'action' && chance(4) > 0) {
           action = { type: s.action.kind.toUpperCase() };
+          if (s.action.kind === 'target') action.target = s.action.targets[chance(s.action.targets.length)];
           if (s.action.kind === 'build') action.levels = 1 + chance(s.action.max);
         }
         if (s.phase === 'bike' && s.players[s.turn].money >= 5 && chance(2)) action = { type: 'BIKE', to: chance(30) };
@@ -572,6 +757,8 @@ describe('무작위 대전', () => {
         s.owner.forEach((o, i) => {
           if (o >= 0) expect(s.players[o].bankrupt).toBe(false);
           else expect(s.level[i]).toBe(0);
+          // 매 단계 40칸을 보므로 어긋났을 때만 expect를 부른다
+          if (s.level[i] > maxLevelOf(i)) expect.fail(`${i}번 칸 단계 ${s.level[i]}`);
         });
         if (s.phase !== 'gameover') expect(s.players[s.turn].bankrupt).toBe(false);
       }

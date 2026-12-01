@@ -1,6 +1,7 @@
 // 11×11 격자 보드 렌더링과 말 애니메이션
 import { h, won } from './dom.js';
-import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, isOwnable } from './shared/tiles.js';
+import { tilesAhead } from './tiles-ahead.js';
+import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, LANDMARK_LEVEL, isLandmarkTile, isOwnable } from './shared/tiles.js';
 
 const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
@@ -25,18 +26,19 @@ export function createBoard(root, diceRoot, onTileClick) {
     const stores = h('span', { class: 'stores' });
     const price = h('span', { class: 'price' });
     const tokens = h('span', { class: 'tokens' });
+    const art = h('img', { class: 'art', src: tileImage(tile), alt: '', draggable: false });
     const el = h('button', {
       type: 'button',
-      class: `tile type-${tile.type}${tile.id % 10 === 0 ? ' corner' : ''}`,
+      class: `tile type-${tile.type}${tile.id % 10 === 0 ? ' corner' : ''}${isLandmarkTile(tile.id) ? ' special' : ''}`,
       style: { 'grid-row': String(row), 'grid-column': String(column), '--group': group?.color ?? 'transparent' },
       onclick: () => onTileClick(tile.id),
     },
     h('span', { class: 'band' }),
-    h('img', { class: 'art', src: tileImage(tile), alt: '', draggable: false }),
-    h('span', { class: 'name' }, tile.name),
+    art,
+    h('span', { class: 'name' }, isLandmarkTile(tile.id) ? `★ ${tile.name}` : tile.name),
     price, stores, tokens);
     root.append(el);
-    return { el, stores, price, tokens };
+    return { el, art, stores, price, tokens };
   });
 
   const pieces = new Map(); // 플레이어 번호 → 말 요소
@@ -56,13 +58,28 @@ export function createBoard(root, diceRoot, onTileClick) {
 
   const place = (player, tileId) => cells[tileId].tokens.append(piece(player));
 
+  /** player 앞의 칸에 1~12를 붙인다. null이면 지운다 */
+  function showSteps(player) {
+    for (const cell of cells) cell.el.querySelector('.step')?.remove();
+    if (!player) return;
+    for (const { steps, tile, reachable } of tilesAhead(player.pos)) {
+      cells[tile].el.append(h('span', {
+        class: `step${reachable ? '' : ' faded'}`,
+        style: { '--c': player.color },
+        title: `${steps}칸 앞`,
+      }, String(steps)));
+    }
+  }
+
   const showDice = (values) => diceRoot.replaceChildren(
     ...(values[0] ? values.map((v) => h('span', { title: String(v) }, DIE_FACES[v - 1])) : []));
 
   return {
     showDice,
+    showSteps,
 
     async rollDice(values) {
+      showSteps(null);
       diceRoot.classList.add('rolling');
       for (let i = 0; i < 6; i++) {
         showDice([1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)]);
@@ -106,6 +123,8 @@ export function createBoard(root, diceRoot, onTileClick) {
         cell.el.classList.toggle('picked', picked === tile.id);
         const level = game.level[tile.id];
         cell.stores.textContent = level ? LEVEL_NAMES[level] : '';
+        const picture = level === LANDMARK_LEVEL ? `/assets/img/landmark${tile.id}.webp` : tileImage(tile);
+        if (cell.art.getAttribute('src') !== picture) cell.art.setAttribute('src', picture);
         let label = '';
         if (isOwnable(tile) && owner < 0) label = won(tile.price);
         else if (tile.type === 'tax') label = won(tile.amount);
@@ -117,10 +136,12 @@ export function createBoard(root, diceRoot, onTileClick) {
       for (const player of game.players) {
         if (player.bankrupt) pieces.get(player.id)?.remove();
         else place(player, player.pos);
+        pieces.get(player.id)?.classList.toggle('turn', game.phase !== 'gameover' && game.turn === player.id);
       }
     },
 
     async move(player, from, to, style) {
+      showSteps(null);
       if (style === 'jump') {
         place(player, to);
         await sleep(350);

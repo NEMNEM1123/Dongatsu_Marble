@@ -6,8 +6,10 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { tilesAhead, STEP_COUNT } from './tiles-ahead.js';
 import { h, won } from './dom.js';
-import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, isOwnable } from './shared/tiles.js';
+import { TILES, GROUPS, BOARD_SIZE, LANDMARK_LEVEL, isLandmarkTile, isOwnable } from './shared/tiles.js';
 import { rentFor } from './shared/rules.js';
 
 // ───────── 배치 ─────────
@@ -22,6 +24,8 @@ const GAP = 0.045;
 const PPU = 200; // 칸 글자 텍스처의 해상도 (단위당 픽셀)
 const STEP_MS = 150;
 const DICE_SIZE = 0.78;
+const LANDMARK_WIDTH = 1.3;
+const LANDMARK_HEIGHT = 2.2;
 const FONT = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
 const TYPE_COLORS = {
   start: '#7bc04f', card: '#f2b705', factory: '#8d6e63', util: '#607d8b', island: '#7b8494',
@@ -141,7 +145,7 @@ function drawTileFace(canvas, tile, spec, { label, owner }) {
   ctx.textBaseline = 'middle';
   const middle = x + w / 2;
   const size = tile.id % 10 === 0 ? 50 : 45;
-  const lines = splitName(ctx, tile.name, w - 12, size);
+  const lines = splitName(ctx, isLandmarkTile(tile.id) ? `★ ${tile.name}` : tile.name, w - 12, size);
   const rows = [...lines.map((text) => ({ text, size, weight: 800 })), ...(label ? [{ text: label, size: 38, weight: 800 }] : [])];
   const room = hgt - 22;
   const wanted = rows.reduce((sum, row) => sum + row.size * 1.14, 0);
@@ -229,7 +233,7 @@ const DIE_UP = {
 
 export async function createBoard3D(stage, diceRoot, onTileClick) {
   // WebGL을 못 쓰면 여기서 예외가 나고 2D 보드로 넘어간다
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -407,6 +411,15 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
 
     group.add(body, face, ownerFrame, pickFrame);
 
+    if (isLandmarkTile(tile.id)) {
+      // 특수 지역은 주인이 있어도 보이는 금색 테
+      const gold = new THREE.Mesh(
+        frameGeometry(w + 0.02, d + 0.02, 0.06),
+        new THREE.MeshStandardMaterial({ color: '#ffc814', metalness: 0.55, roughness: 0.3, emissive: '#8a5a00', emissiveIntensity: 0.55 }));
+      gold.position.y = TOP + 0.014;
+      group.add(gold);
+    }
+
     // 칸 위의 모형
     const [ax, az, aw, ad] = spec.art;
     const { object, size } = model(tile.type === 'card' ? 'card' : `tile${tile.id}`);
@@ -433,18 +446,24 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
       cell.group.remove(cell.store);
       cell.store = null;
     }
+    const landmark = level === LANDMARK_LEVEL;
+    cell.art.visible = !landmark; // 랜드마크는 그 자체가 이 칸의 얼굴이라 요리를 치운다
     if (!level) {
       cell.art.position.set(ax, TOP, az);
       cell.art.scale.setScalar(cell.fit);
       return;
     }
     if (!cell.store) {
-      const { object, size } = model(`store${level}`);
-      const scale = Math.min((aw * (0.7 + level * 0.1)) / size.x, (0.62 + level * 0.22) / size.y);
+      const { object, size } = model(landmark ? `landmark${cell.tile.id}` : `store${level}`);
+      const scale = landmark
+        ? Math.min(LANDMARK_WIDTH / size.x, LANDMARK_HEIGHT / size.y) // 눈에 띄게 칸을 살짝 넘친다
+        : Math.min((aw * (0.7 + level * 0.1)) / size.x, (0.62 + level * 0.22) / size.y);
       const store = new THREE.Group();
       store.add(object);
       store.scale.setScalar(scale);
-      store.position.set(ax, TOP, az - ad * 0.18);
+      // 좌우 변에서는 글자를 덮지 않게 바깥쪽으로 민다
+      const outward = landmark ? Math.sign(ax) * 0.1 : 0;
+      store.position.set(ax + outward, TOP, az - ad * (landmark ? 0.1 : 0.18));
       store.userData = { level, scale, born: performance.now() };
       store.traverse((child) => {
         child.userData.tileId = cell.tile.id;
@@ -482,6 +501,97 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
       item.timer = setTimeout(() => item.finish(), ms + 250);
       tweens.add(item);
     });
+  }
+
+  // ───────── 말의 발광 테두리 ─────────
+
+  const hulls = new Map(); // 원래 지오메트리 → 테두리용 지오메트리
+  /** 같은 자리의 꼭짓점을 합쳐 법선을 고르게 해야 테두리가 끊기지 않는다 */
+  function hullGeometry(source) {
+    if (!hulls.has(source)) {
+      const bare = new THREE.BufferGeometry();
+      bare.setAttribute('position', source.getAttribute('position').clone());
+      bare.setIndex(source.index?.clone() ?? null);
+      const merged = mergeVertices(bare, 1e-3);
+      merged.computeVertexNormals();
+      hulls.set(source, merged);
+    }
+    return hulls.get(source);
+  }
+
+  /** 모형을 width만큼 부풀려 뒷면만 그린다. 모형 둘레에만 띠가 남는다 */
+  const outlineMaterial = (color, width, opacity) => new THREE.ShaderMaterial({
+    uniforms: { color: { value: new THREE.Color(color) }, width: { value: width }, opacity: { value: opacity } },
+    vertexShader: `
+      uniform float width;
+      void main() {
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * width, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float opacity;
+      void main() {
+        gl_FragColor = vec4(color, opacity);
+        #include <colorspace_fragment>
+      }`,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+  });
+
+  /** 발밑에 퍼지는 빛 */
+  const haloTexture = (() => {
+    const canvas = makeCanvas(256, 256);
+    const ctx = canvas.getContext('2d');
+    const gradient = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    for (const [stop, alpha] of [[0, 0.95], [0.5, 0.85], [0.66, 0.55], [1, 0]]) {
+      gradient.addColorStop(stop, `rgba(255, 255, 255, ${alpha})`);
+    }
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 256, 256);
+    return canvasTexture(canvas, anisotropy);
+  })();
+
+  /**
+   * 말에 흰 테두리, 주인 색 빛, 발밑 빛을 두른다.
+   * 말마다 다른 ref를 스텐실에 남기고 테두리는 그 밖에만 그려서, 몸 안쪽에는 선이 생기지 않는다.
+   */
+  function addGlow(figure, object, color, ref) {
+    const bright = new THREE.Color(color).lerp(new THREE.Color('#ffffff'), 0.12);
+    const layers = [
+      // 바깥의 옅은 빛부터 안쪽의 흰 선까지. 렌더 순서가 겹치는 순서다
+      { material: outlineMaterial(bright, 0.13, 0.28), order: 1 },
+      { material: outlineMaterial(bright, 0.085, 0.95), order: 2 },
+      { material: outlineMaterial('#ffffff', 0.035, 1), order: 3 },
+    ];
+    for (const { material } of layers) {
+      Object.assign(material, { stencilWrite: true, stencilFunc: THREE.NotEqualStencilFunc, stencilRef: ref });
+    }
+    const meshes = [];
+    object.traverse((child) => {
+      if (child.isMesh) meshes.push(child);
+    });
+    const bodies = new Map(); // 같은 재질은 말 하나 안에서 같이 쓴다
+    for (const mesh of meshes) {
+      if (!bodies.has(mesh.material)) {
+        bodies.set(mesh.material, Object.assign(mesh.material.clone(), {
+          stencilWrite: true, stencilRef: ref, stencilZPass: THREE.ReplaceStencilOp,
+        }));
+      }
+      mesh.material = bodies.get(mesh.material);
+      for (const { material, order } of layers) {
+        const shell = new THREE.Mesh(hullGeometry(mesh.geometry), material);
+        shell.renderOrder = order;
+        mesh.add(shell);
+      }
+    }
+    const halo = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.86, 0.86),
+      new THREE.MeshBasicMaterial({ map: haloTexture, color: bright, transparent: true, depthWrite: false, toneMapped: false }));
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 0.014;
+    figure.add(halo);
+    return { outer: layers[0].material, halo };
   }
 
   // ───────── 말 ─────────
@@ -532,13 +642,14 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
       paint(object, player.color);
       const figure = new THREE.Group();
       figure.add(object);
+      const glow = addGlow(figure, object, player.color, player.id + 1);
       const tag = nameTag(player.name, player.color);
       tag.position.y = 1.3;
       tag.visible = false;
       const root = new THREE.Group();
       root.add(figure, tag);
       scene.add(root);
-      item = { root, figure, tag, label, tile: null, slot: new THREE.Vector3(), color: player.color, moving: false };
+      item = { root, figure, tag, glow, label, tile: null, slot: new THREE.Vector3(), color: player.color, moving: false };
       pieces.set(player.id, item);
     }
     return item;
@@ -612,6 +723,70 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
     item.moving = false;
   }
 
+  // ───────── 앞의 칸 수 ─────────
+
+  function stepBadge(steps, color, reachable) {
+    const canvas = makeCanvas(128, 128);
+    const ctx = canvas.getContext('2d');
+    ctx.beginPath();
+    ctx.arc(64, 64, 54, 0, Math.PI * 2);
+    ctx.fillStyle = reachable ? '#ffffff' : '#e6e1d8';
+    ctx.fill();
+    ctx.lineWidth = 13;
+    ctx.strokeStyle = reachable ? color : '#a8a095';
+    ctx.stroke();
+    ctx.fillStyle = reachable ? '#3b1d08' : '#8d857a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `900 ${steps > 9 ? 56 : 66}px ${FONT}`;
+    ctx.fillText(String(steps), 64, 68);
+    return canvasTexture(canvas, anisotropy);
+  }
+
+  const badges = Array.from({ length: STEP_COUNT }, () => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true, toneMapped: false }));
+    sprite.renderOrder = 8; // 모형보다 위, 이름표보다 아래
+    sprite.visible = false;
+    scene.add(sprite);
+    return sprite;
+  });
+  let stepsKey = '';
+  let aheadSteps = new Map(); // 칸 번호 → 몇 칸 앞인지
+
+  /** player 앞의 칸 위에 1~12를 띄운다. null이면 지운다 */
+  function showSteps(player) {
+    const key = player ? `${player.pos}|${player.color}` : '';
+    if (key === stepsKey) return;
+    stepsKey = key;
+    const ahead = player ? tilesAhead(player.pos) : [];
+    aheadSteps = new Map(ahead.map((a) => [a.tile, a.steps]));
+    badges.forEach((sprite, i) => {
+      sprite.visible = Boolean(ahead[i]);
+      if (!ahead[i]) return;
+      const { steps, tile, reachable } = ahead[i];
+      const spec = LAYOUT[tile];
+      sprite.material.map?.dispose();
+      sprite.material.map = stepBadge(steps, player.color, reachable);
+      sprite.material.needsUpdate = true;
+      sprite.userData = { tile, x: spec.x + spec.art[0], z: spec.z + spec.art[1], size: reachable ? 0.58 : 0.46 };
+      sprite.scale.setScalar(sprite.userData.size);
+    });
+  }
+
+  /** 말이 서 있는 칸의 번호는 말을 가리지 않게 더 높이 띄운다 */
+  function placeBadges() {
+    const grow = stage.clientWidth < 520 ? 1.3 : 1; // 좁은 화면에서는 숫자를 키운다
+    for (const sprite of badges) {
+      if (!sprite.visible) continue;
+      const { tile, x, z, size } = sprite.userData;
+      sprite.scale.setScalar(size * grow);
+      const occupied = [...pieces.values()].some((item) => item.root.visible && item.tile === tile);
+      // 랜드마크가 선 칸은 건물을 가리지 않게 앞쪽 아래에 둔다
+      const landmark = cells[tile].store?.userData.level === LANDMARK_LEVEL;
+      sprite.position.set(x, TOP + (landmark ? 0.3 : occupied ? 1.25 : 0.62), z + (landmark ? 0.48 : 0));
+    }
+  }
+
   // ───────── 주사위 ─────────
 
   const dieGeometry = new RoundedBoxGeometry(DICE_SIZE, DICE_SIZE, DICE_SIZE, 4, 0.13);
@@ -649,6 +824,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
   }
 
   async function rollDice(values) {
+    showSteps(null);
     diceRoot.textContent = '';
     shownDice = values.join();
     await Promise.all(dice.map((die, i) => {
@@ -691,6 +867,8 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
 
   const boardPoints = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sz) =>
     [-0.5, 0.45].map((y) => new THREE.Vector3(sx * (HALF + 0.3), y, sz * (HALF + 0.3)))));
+  // 뒷줄의 랜드마크 꼭대기도 화면에 들어오게
+  boardPoints.push(...[-1, 1].map((sx) => new THREE.Vector3(sx * (HALF - D - W), TOP + LANDMARK_HEIGHT, -HALF + 0.9)));
 
   /** 보드 전체가 화면에 꽉 차는 위치로 카메라를 놓는다 */
   function frameBoard() {
@@ -728,7 +906,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
   /** 조작 패널의 아랫변을 안쪽 바닥의 앞 가장자리에 맞춘다. 가까운 줄의 칸을 가리지 않는다 */
   function anchorHud() {
     camera.updateMatrixWorld();
-    const { y } = screenOf(new THREE.Vector3(0, TOP, INNER - 0.1));
+    const { y } = screenOf(new THREE.Vector3(0, TOP, INNER - 0.85));
     stage.style.setProperty('--hud-floor', `${Math.round(stage.clientHeight - y)}px`);
   }
 
@@ -824,6 +1002,11 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
   let game = null;
 
   function tipText(id) {
+    const ahead = aheadSteps.has(id) ? ` · ${aheadSteps.get(id)}칸 앞` : '';
+    return `${tileSummary(id)}${ahead}`;
+  }
+
+  function tileSummary(id) {
     const tile = TILES[id];
     const owner = game?.owner[id] ?? -1;
     if (owner >= 0) return `${tile.name} · ${game.players[owner].name} 소유`;
@@ -884,6 +1067,15 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
       arrow.rotation.y = now / 600;
     }
     controls.update();
+    // 차례인 말은 테두리와 발밑 빛이 숨 쉬듯 커진다
+    const beat = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(now / 230);
+    for (const item of pieces.values()) {
+      const active = item === turnPiece;
+      item.glow.outer.uniforms.width.value = active ? 0.14 + beat * 0.07 : 0.125;
+      item.glow.outer.uniforms.opacity.value = active ? 0.3 + beat * 0.3 : 0.24;
+      item.glow.halo.scale.setScalar(active ? 1.12 + beat * 0.28 : 1);
+    }
+    placeBadges();
     followBubbles(now);
     renderer.render(scene, camera);
   });
@@ -892,9 +1084,11 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
 
   return {
     showDice,
+    showSteps,
     rollDice,
 
     reset() {
+      showSteps(null);
       for (const item of pieces.values()) scene.remove(item.root);
       pieces.clear();
       for (const id of [...speaking.keys()]) silence(id);
@@ -947,6 +1141,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
     },
 
     async move(player, from, to, style) {
+      showSteps(null);
       const item = piece(player);
       if (item.tile === null) place(player, from);
       item.root.visible = true;
