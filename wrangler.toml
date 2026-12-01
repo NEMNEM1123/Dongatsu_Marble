@@ -1,0 +1,33 @@
+name = "dongatsu-marble"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+# 로컬 핫시트 모드가 쓸 수 있게 규칙 코드를 public/shared/ 로 복사한다 (원본은 src/game/)
+[build]
+command = "node scripts/sync-game.mjs"
+watch_dir = "src/game"
+
+# 프론트엔드(public/)를 같은 Worker에서 정적 자산으로 서빙
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/ws/*"]
+
+# 방 하나 = Durable Object 하나
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+# 리더보드 (객체 하나)
+[[durable_objects.bindings]]
+name = "BOARD"
+class_name = "Board"
+
+# SQLite 저장소 기반 Durable Object (무료 플랜에서 사용 가능)
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Board"]

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>돈가스 부루마블</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="lobby">
+  <main>
+    <h1 class="logo">돈가스<br>부루마블</h1>
+    <p class="sub">2~8인 온라인 보드게임</p>
+
+    <section class="card">
+      <h2>내 정보</h2>
+      <label class="field"><span>닉네임</span><input id="name" maxlength="10" autocomplete="nickname" placeholder="10자까지"></label>
+      <div id="colors"></div>
+    </section>
+
+    <section class="card">
+      <h2>방 코드로 참가</h2>
+      <form id="join" class="row">
+        <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" aria-label="방 코드">
+        <button class="btn primary">참가</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2>방 만들기</h2>
+      <form id="create">
+        <div id="create-settings"></div>
+        <button class="btn primary wide">방 만들기</button>
+      </form>
+    </section>
+
+    <details class="card">
+      <summary>한 화면에서 돌아가며 하기</summary>
+      <form id="local">
+        <p class="hint">기기 하나를 돌려 가며 합니다. 턴 타이머와 리더보드 기록은 없어요.</p>
+        <label class="field"><span>이름 (쉼표로 구분, 2~8명)</span><input id="local-names" value="1번, 2번"></label>
+        <div id="local-settings"></div>
+        <button class="btn wide">시작</button>
+        <button type="button" class="btn ghost wide" id="local-resume" hidden>하던 게임 이어서 하기</button>
+      </form>
+    </details>
+
+    <section class="card">
+      <h2>리더보드</h2>
+      <ol id="leaderboard" class="rows"><li class="empty">불러오는 중…</li></ol>
+    </section>
+  </main>
+  <script type="module" src="/lobby.js"></script>
+</body>
+</html>

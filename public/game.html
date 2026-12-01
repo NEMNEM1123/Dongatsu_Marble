@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>돈가스 부루마블 — 게임</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="game">
+  <header>
+    <a href="/" class="brand">돈가스 부루마블</a>
+    <span id="status"></span>
+    <button id="leave" class="btn ghost small" type="button">나가기</button>
+  </header>
+
+  <main id="waiting" hidden></main>
+
+  <main id="play" hidden>
+    <div class="board-wrap"><div id="board" class="board"><div id="center" class="center">
+      <div id="round" class="round"></div>
+      <div id="dice" class="dice" aria-live="polite"></div>
+      <div id="timer" class="timer" hidden><i></i><span></span></div>
+      <div id="message" class="message" aria-live="polite"></div>
+      <div id="actions" class="actions"></div>
+    </div></div></div>
+    <aside>
+      <ul id="players" class="players"></ul>
+      <ul id="log" class="log" aria-label="게임 기록"></ul>
+    </aside>
+  </main>
+
+  <dialog id="info"></dialog>
+  <script type="module" src="/game.js"></script>
+</body>
+</html>
