@@ -3,6 +3,8 @@ import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.j
 import { createBoard, tileImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
 import { createChat, bubbleContent } from './chat.js';
+import { createSidebar } from './sidebar.js';
+import { createWardrobe } from './wardrobe.js';
 import {
   TILES, GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, BIKE_TILE,
   LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, ACQUIRE_MULTIPLIER, isOwnable,
@@ -16,6 +18,7 @@ const isLocal = params.has('local');
 const roomCode = (params.get('room') ?? '').toUpperCase();
 
 const board = await openBoard();
+const sidebar = createSidebar();
 const chat = createChat({
   local: isLocal,
   send: (message) => session.send(message), // 대화는 행동 대기(busy)와 상관없다
@@ -50,12 +53,12 @@ async function openBoard() {
     const center = $('#center');
     document.body.classList.add('view-3d');
     stage.hidden = false;
-    stage.append(center);
+    stage.append(center); // 넓은 화면에서는 보드 위에 뜨고, 좁은 화면에서는 아래에 붙는다
     $('#flat').hidden = true;
     $('#play').hidden = false; // 크기를 알아야 카메라를 맞출 수 있다
     try {
       const { createBoard3D } = await import('./board3d.js');
-      const created = await createBoard3D(stage, $('#dice'), click);
+      const created = await createBoard3D($('#view'), $('#dice'), click);
       $('#loading').remove();
       $('#play').hidden = true;
       return created;
@@ -98,9 +101,12 @@ const handlers = {
     banner.hidden = false;
   },
   onLoggedOut: () => goToLogin(),
-  onChat: (entry) => chat.add(entry),
+  onChat: (entry) => {
+    chat.add(entry);
+    sidebar.notify();
+  },
   onChatLog: (entries) => chat.reset(entries),
-  getProfile: () => ({ color: store.get('dm:color') }),
+  getProfile: () => ({ color: store.get('dm:color'), look: store.get('dm:look') }),
 };
 
 let session;
@@ -193,6 +199,7 @@ async function present(next) {
     renderWaiting();
     return;
   }
+  if (dialog.classList.contains('wide')) closeDialog();
   $('#waiting').hidden = true;
   $('#play').hidden = false;
 
@@ -281,6 +288,7 @@ function render() {
   board.showDice(game.dice);
   renderCenter();
   renderPlayers();
+  sidebar.chips(game, view.you, view.local);
   renderLog();
   tickTimer();
 }
@@ -527,6 +535,32 @@ function showTile(id) {
 
 // ───────── 대기실 ─────────
 
+/** 대기실의 옷장. 닫을 때 한 번만 서버에 알린다 */
+function openWardrobe(me) {
+  let picked = null;
+  const wardrobe = createWardrobe({
+    look: me.look ?? store.get('dm:look'),
+    color: me.color,
+    onChange: (look) => { picked = look; },
+  });
+  dialog.classList.add('wide');
+  showDialog(h('div', {}, h('h2', {}, '옷장'), wardrobe.el), [
+    h('button', { type: 'button', class: 'btn primary', onclick: closeDialog }, '이 모습으로 하기'),
+  ], { sticky: true });
+  const content = wardrobe.el;
+  const finish = () => {
+    // close는 늦게 오므로, 직전 대화상자의 것이면 이 옷장은 아직 열려 있다
+    if (dialog.open && dialog.contains(content)) return;
+    dialog.removeEventListener('close', finish);
+    wardrobe.destroy();
+    dialog.classList.remove('wide');
+    if (!picked) return;
+    store.set('dm:look', picked);
+    if (!view.game) session.send({ type: 'LOOK', look: picked });
+  };
+  dialog.addEventListener('close', finish);
+}
+
 function renderWaiting() {
   $('#play').hidden = true;
   const root = $('#waiting');
@@ -568,7 +602,8 @@ function renderWaiting() {
       colorPicker(PLAYER_COLORS, members[you].color, taken, (color) => {
         store.set('dm:color', color);
         session.send({ type: 'COLOR', color });
-      })),
+      }),
+      h('button', { type: 'button', class: 'btn wide', onclick: () => openWardrobe(members[you]) }, '👕 옷장 열기')),
     h('section', { class: 'card' }, h('h2', {}, '게임 설정'), form ? form.el : h('p', {}, summary)),
     isHost
       ? h('button', { type: 'button', class: 'btn primary wide', disabled: online < 2, onclick: () => session.send({ type: 'START' }) },

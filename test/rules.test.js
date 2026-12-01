@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import {
   createGame, applyAction, publicState, timeoutAction, resign, rentFor, totalAssets,
@@ -5,6 +6,9 @@ import {
 } from '../src/game/rules.js';
 import { TILES, GROUPS, CARDS, LANDMARK_TILES, isOwnable, maxLevelOf } from '../src/game/tiles.js';
 import { rollDie } from '../src/game/rng.js';
+import {
+  LOOK_PARTS, LOOK_COLORS, DEFAULT_LOOK, PRESET_LOOKS, normalizeLook, randomLook, lookModels,
+} from '../src/game/looks.js';
 
 const names = ['가', '나', '다', '라', '마', '바', '사', '아'];
 const game = (n = 2, settings = {}) =>
@@ -48,6 +52,44 @@ describe('데이터', () => {
     expect(TILES.filter((t) => t.type === 'card').map((t) => t.id)).toEqual([2, 7, 17, 22, 33, 36]);
     expect(CARDS).toHaveLength(18);
     expect(GROUPS).toHaveLength(8);
+  });
+});
+
+describe('옷장', () => {
+  it('모르는 값, 잘못된 형식은 기본값이 된다', () => {
+    for (const bad of [undefined, null, 'x', 7, [], {}, { hair: '<img>', outfit: '../x', skin: -1, hairColor: 99, clothColor: 1.5, face: 3 }]) {
+      expect(normalizeLook(bad)).toEqual(DEFAULT_LOOK);
+    }
+    expect(normalizeLook({ hat: 'crown', skin: 2, extra: 'x' })).toEqual({ ...DEFAULT_LOOK, hat: 'crown', skin: 2 });
+    expect(normalizeLook({ skin: '2' }).skin).toBe(DEFAULT_LOOK.skin);
+  });
+
+  it('랜덤과 기본 모습들은 모두 고를 수 있는 값이다', () => {
+    let n = 1;
+    const random = () => (n = (n * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < 200; i++) {
+      const look = randomLook(random);
+      expect(normalizeLook(look)).toEqual(look);
+    }
+    expect(PRESET_LOOKS).toHaveLength(8);
+    expect(new Set(PRESET_LOOKS.map((l) => JSON.stringify(l))).size).toBe(8);
+  });
+
+  it('모든 항목에 모델과 그림 이름이 있다', () => {
+    expect(lookModels(DEFAULT_LOOK)).toEqual(['base', 'head', 'outfit_chef', 'hair_short', 'hat_chef']);
+    for (const [slot, items] of Object.entries(LOOK_PARTS)) {
+      for (const { id } of items) {
+        if (id === 'none') continue;
+        expect(existsSync(new URL(`../public/assets/img/av_${slot}_${id}.webp`, import.meta.url)), `${slot}_${id}`).toBe(true);
+      }
+    }
+    for (const colors of Object.values(LOOK_COLORS)) expect(colors.every((c) => /^#[0-9a-f]{6}$/.test(c))).toBe(true);
+  });
+
+  it('게임에는 검사한 모습이 담기고 공개 상태로 나간다', () => {
+    const s = createGame([{ name: '가', color: '#000', look: { hat: 'crown', outfit: 'nope' } }, { name: '나', color: '#fff' }], {}, 1);
+    expect(s.players[0].look).toEqual({ ...DEFAULT_LOOK, hat: 'crown' });
+    expect(publicState(s).players[1].look).toEqual(DEFAULT_LOOK);
   });
 });
 

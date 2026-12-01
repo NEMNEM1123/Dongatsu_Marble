@@ -3,4 +3,5 @@ node_modules/
 public/shared/
 public/vendor/
 __pycache__/
+*.blend1
 .dev.vars

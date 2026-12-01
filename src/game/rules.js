@@ -7,6 +7,7 @@ import {
   maxLevelOf, levelCost, isOwnable, normalizeSettings,
 } from './tiles.js';
 import { rollDie, randomInt, shuffle } from './rng.js';
+import { normalizeLook } from './looks.js';
 
 export class RuleError extends Error {}
 
@@ -14,7 +15,7 @@ const LOG_LIMIT = 80;
 
 // ───────── 생성 ─────────
 
-/** players: [{ name, color }] */
+/** players: [{ name, color, look? }] */
 export function createGame(players, settings = {}, seed = 1) {
   if (players.length < 2 || players.length > 8) throw new RuleError('2~8명이 필요해요.');
   const opts = normalizeSettings(settings);
@@ -24,6 +25,7 @@ export function createGame(players, settings = {}, seed = 1) {
       id,
       name: p.name,
       color: p.color,
+      look: normalizeLook(p.look),
       money: opts.startMoney,
       pos: 0,
       island: 0,

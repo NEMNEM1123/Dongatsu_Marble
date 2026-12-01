@@ -2,6 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createGame, applyAction, publicState, timeoutAction, resign, RuleError } from './game/rules.js';
 import { PLAYER_COLORS, normalizeSettings } from './game/tiles.js';
+import { normalizeLook } from './game/looks.js';
 import { newMatchStats, trackStats, summarizeMatch } from './insights.js';
 import { chatContent, allowChat, CHAT_HISTORY } from './chat.js';
 
@@ -36,7 +37,7 @@ export class Room extends DurableObject {
     this.room = {
       code,
       settings: normalizeSettings(settings),
-      members: [], // { userId, name, color }. 게임 중에는 순서가 플레이어 번호와 같다
+      members: [], // { userId, name, color, look }. 게임 중에는 순서가 플레이어 번호와 같다
       host: null, // 방장 userId
       createdAt: Date.now(),
       game: null,
@@ -155,8 +156,11 @@ export class Room extends DurableObject {
         if (away === -1) return this.drop(ws, '방이 가득 찼어요.', CLOSE_GONE);
         room.members.splice(away, 1);
       }
-      room.members.push({ userId: user.id, name: user.nickname, color: this.freeColor(msg.color) });
+      room.members.push({ userId: user.id, name: user.nickname, color: this.freeColor(msg.color), look: normalizeLook(msg.look) });
       index = room.members.length - 1;
+    } else if (!room.game && msg.look) {
+      // 대기실에 다시 들어오면 그사이 옷장에서 바꾼 모습을 반영한다
+      room.members[index].look = normalizeLook(msg.look);
     }
 
     for (const other of this.ctx.getWebSockets()) {
@@ -217,6 +221,11 @@ export class Room extends DurableObject {
           throw new RuleError('다른 사람이 쓰는 색이에요.');
         }
         room.members[me].color = msg.color;
+        break;
+
+      case 'LOOK':
+        if (room.game) throw new RuleError('게임 중에는 바꿀 수 없어요.');
+        room.members[me].look = normalizeLook(msg.look);
         break;
 
       case 'SETTINGS':
@@ -472,7 +481,7 @@ export class Room extends DurableObject {
       code: room.code,
       settings: room.settings,
       host: this.hostIndex(online),
-      members: room.members.map((m) => ({ name: m.name, color: m.color, connected: online.has(m.userId) })),
+      members: room.members.map((m) => ({ name: m.name, color: m.color, look: m.look, connected: online.has(m.userId) })),
       game: room.game && publicState(room.game),
       deadline: room.deadline,
       now: Date.now(),

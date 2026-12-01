@@ -117,7 +117,7 @@ async function playToEnd(clients) {
 // ───────── 정적 자산, 계정 ─────────
 
 for (const path of ['/', '/game.html?local=1', '/admin.html', '/game.js', '/admin.js', '/admin.css', '/style.css',
-  '/tiles-ahead.js', '/card-text.js', '/shared/rules.js', '/shared/tiles.js', '/shared/rng.js', '/shared/version.js']) {
+  '/tiles-ahead.js', '/sidebar.js', '/wardrobe.js', '/avatar3d.js', '/assets/avatar.glb', '/card-text.js', '/shared/rules.js', '/shared/tiles.js', '/shared/rng.js', '/shared/version.js']) {
   assert.equal((await fetch(base + path)).status, 200, path);
 }
 assert.equal((await request('me')).status, 401);

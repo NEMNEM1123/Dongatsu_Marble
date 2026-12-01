@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import kit  # noqa: E402
+from avatar import PARTS as AVATAR_PARTS  # noqa: E402
 from emotes import EMOTE_MODELS  # noqa: E402
 from food import FOODS  # noqa: E402
 from landmarks import LANDMARKS  # noqa: E402
@@ -114,19 +115,20 @@ def shot(path):
     bpy.ops.render.render(write_still=True)
 
 
-def tint(color):
-    mat = bpy.data.materials.get('dm_tint')
+def tint(color, surface='tint'):
+    mat = bpy.data.materials.get(f'dm_{surface}')
     if not mat:
         return
-    nodes = mat.node_tree.nodes
-    bsdf = nodes['Principled BSDF']
+    bsdf = mat.node_tree.nodes['Principled BSDF']
     for link in list(bsdf.inputs['Base Color'].links):
         mat.node_tree.links.remove(link)
     bsdf.inputs['Base Color'].default_value = (*kit.srgb(color), 1)
 
 
-def untint():
-    mat = bpy.data.materials.get('dm_tint')
+def untint(surface='tint'):
+    mat = bpy.data.materials.get(f'dm_{surface}')
+    if not mat:
+        return
     nodes = mat.node_tree.nodes
     attr = next(n for n in nodes if n.type == 'VERTEX_COLOR')
     mat.node_tree.links.new(attr.outputs['Color'], nodes['Principled BSDF'].inputs['Base Color'])
@@ -137,7 +139,20 @@ def models():
     table.update(EXTRAS)
     table.update(EMOTE_MODELS)  # 이미지만 쓰고 GLB에서는 뺀다. 기존 모델의 시드가 안 바뀌게 맨 뒤에 둔다
     table.update(LANDMARKS)  # 새 모델은 뒤에 붙여야 앞의 시드(모양)가 그대로다
+    table.update({f'av_{name}': fn for name, fn in AVATAR_PARTS.items()})
     return table
+
+
+def export(filename, objects, names):
+    bpy.ops.object.select_all(action='DESELECT')
+    for name, obj in objects.items():
+        obj.select_set(name in names)
+    bpy.ops.export_scene.gltf(
+        use_selection=True, filepath=os.path.join(OUT, filename), export_format='GLB', export_apply=True,
+        export_yup=True, export_texcoords=False, export_materials='EXPORT', export_vertex_color='MATERIAL',
+        export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
+        export_draco_position_quantization=13, export_draco_normal_quantization=9,
+        export_draco_color_quantization=10, export_animations=False, export_cameras=False, export_lights=False)
 
 
 def main():
@@ -154,21 +169,17 @@ def main():
     print(f'models={len(objects)} verts={total}')
 
     if not only:
-        bpy.ops.object.select_all(action='DESELECT')
-        for name, obj in objects.items():
-            obj.select_set(name not in EMOTE_MODELS)
-        bpy.ops.export_scene.gltf(use_selection=True,
-            filepath=os.path.join(OUT, 'models.glb'), export_format='GLB', export_apply=True,
-            export_yup=True, export_texcoords=False, export_materials='EXPORT',
-            export_vertex_color='MATERIAL',
-            export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
-            export_draco_position_quantization=13, export_draco_normal_quantization=9,
-            export_draco_color_quantization=10, export_animations=False, export_cameras=False, export_lights=False)
+        avatar = {name for name in objects if name.startswith('av_')}
+        # 옷장은 로비에서도 열리므로 말 부품은 작은 파일로 따로 낸다
+        export('models.glb', objects, set(objects) - set(EMOTE_MODELS) - avatar - {'pawn'})
+        export('avatar.glb', objects, avatar)
 
     scene, cam = setup_render()
     for obj in objects.values():
         obj.hide_render = True
     for name in names:
+        if name.startswith('av_'):
+            continue  # 부품은 아래에서 말에 입힌 모습으로 렌더한다
         obj = objects[name]
         obj.hide_render = False
         tinted = name.startswith(('store', 'landmark')) or name == 'pawn'
@@ -183,9 +194,42 @@ def main():
             untint()
         obj.hide_render = True
 
+    wardrobe(cam, objects, only)
+
     if not only:
         hero(cam, objects)
     print('done')
+
+
+# 옷장 목록에 쓰는 그림: 부품 하나를 기본 말에 입혀서 찍는다
+SAMPLE_COLORS = {'skin': '#ffd9b3', 'hair': '#6b3f22', 'cloth': '#d93640', 'tint': '#e8651a'}
+
+
+def wardrobe(cam, objects, only):
+    for surface, color in SAMPLE_COLORS.items():
+        tint(color, surface)
+    for name in [n for n in objects if n.startswith(('av_outfit_', 'av_hair_', 'av_hat_', 'av_face_'))]:
+        slot = name.split('_')[1]
+        if only and name not in only:
+            continue
+        worn = ['av_base', 'av_head', name]
+        if slot != 'outfit':
+            worn.append('av_outfit_tshirt')
+        if slot in ('hat', 'face', 'outfit'):
+            worn.append('av_hair_short')
+        shown = [objects[n] for n in worn]
+        for obj in shown:
+            obj.hide_render = False
+        tint('#fbf7ee' if name == 'av_outfit_chef' else '#d93640', 'cloth')
+        # 옷은 온몸을, 머리와 장식은 머리를 크게
+        frame(cam, shown if slot == 'outfit' else [objects['av_head'], objects[name]], 200, 200, 12,
+              -68 if name == 'av_hair_ponytail' else -18,
+              1.06 if slot == 'outfit' else 1.14)
+        shot(os.path.join(THUMBS, f'{name}.webp'))
+        for obj in shown:
+            obj.hide_render = True
+    for surface in SAMPLE_COLORS:
+        untint(surface)
 
 
 def hero(cam, objects):

@@ -23,18 +23,30 @@
   <main id="waiting" hidden></main>
 
   <main id="play" hidden>
-    <div id="stage" class="stage" hidden><div id="loading" class="loading" role="status"><img src="/assets/img/mascot.webp" alt=""><span>3D 보드를 튀기는 중…</span></div></div>
-    <div id="flat" class="board-wrap"><div id="board" class="board"><div id="center" class="center">
-      <div id="round" class="round"></div>
-      <div id="dice" class="dice" aria-live="polite"></div>
-      <div id="timer" class="timer" hidden><i></i><span></span></div>
-      <div id="message" class="message" aria-live="polite"></div>
-      <div id="actions" class="actions"></div>
-    </div></div></div>
-    <aside>
+    <div class="play-main">
+      <div id="stage" class="stage" hidden>
+        <div id="view" class="view3d"><div id="loading" class="loading" role="status"><img src="/assets/img/mascot.webp" alt=""><span>3D 보드를 튀기는 중…</span></div></div>
+      </div>
+      <div id="flat" class="flat">
+        <div class="board-wrap"><div id="board" class="board"><div id="center" class="center">
+          <div id="round" class="round"></div>
+          <div id="dice" class="dice" aria-live="polite"></div>
+          <div id="timer" class="timer" hidden><i></i><span></span></div>
+          <div id="message" class="message" aria-live="polite"></div>
+          <div id="actions" class="actions"></div>
+        </div></div></div>
+      </div>
+      <ul id="chips" class="chips" aria-label="참가자와 가진 돈"></ul>
+      <button id="side-toggle" class="side-toggle" type="button" aria-controls="side" aria-expanded="false"><span></span><i class="badge-unread" hidden></i></button>
+    </div>
+    <aside id="side" aria-label="현황과 채팅">
+      <div class="side-head"><b>참가자</b><button id="side-close" class="btn ghost small" type="button">접기 ✕</button></div>
       <ul id="players" class="players"></ul>
-      <section id="chat" class="chat" aria-label="채팅">
-        <div class="chat-head"><b>채팅</b><button id="bubble-toggle" class="btn ghost small" type="button">말풍선 끄기</button></div>
+      <div class="side-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="chat">채팅<i class="badge-unread" hidden></i></button>
+        <button type="button" role="tab" data-tab="log">게임 기록</button>
+      </div>
+      <section id="chat" class="chat" role="tabpanel" aria-label="채팅">
         <ul id="chat-list" aria-live="polite"></ul>
         <div id="emotes" class="emotes" role="group" aria-label="이모티콘" hidden></div>
         <form id="chat-form" autocomplete="off">
@@ -42,8 +54,9 @@
           <input name="text" aria-label="채팅 입력" placeholder="메시지 입력">
           <button class="btn primary small">보내기</button>
         </form>
+        <button id="bubble-toggle" class="bubble-toggle" type="button">말풍선 끄기</button>
       </section>
-      <ul id="log" class="log" aria-label="게임 기록"></ul>
+      <ul id="log" class="log" role="tabpanel" aria-label="게임 기록" hidden></ul>
     </aside>
   </main>
 
