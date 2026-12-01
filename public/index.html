@@ -12,32 +12,63 @@
     <h1 class="logo">돈가스<br>부루마블</h1>
     <p class="sub">2~8인 온라인 보드게임</p>
 
-    <section class="card">
-      <h2>내 정보</h2>
-      <label class="field"><span>닉네임</span><input id="name" maxlength="10" autocomplete="nickname" placeholder="10자까지"></label>
-      <div id="colors"></div>
+    <p id="maintenance" class="notice" role="status" hidden></p>
+
+    <section class="card" id="auth" hidden>
+      <h2 id="auth-title">로그인</h2>
+      <form id="auth-form">
+        <label class="field"><span>닉네임</span><input name="nickname" maxlength="12" autocomplete="username" placeholder="2~12자"></label>
+        <label class="field"><span>비밀번호</span><input name="password" type="password" maxlength="72" autocomplete="current-password" placeholder="6자 이상"></label>
+        <p class="error" id="auth-error" role="alert"></p>
+        <button class="btn primary wide" id="auth-submit">로그인</button>
+        <button type="button" class="btn ghost wide" id="auth-switch">처음이에요 (가입하기)</button>
+      </form>
+      <p class="hint" id="auth-hint" hidden>비밀번호를 잊으면 찾을 수 없으니 꼭 기억해 두세요. 다른 곳에서 쓰는 비밀번호는 쓰지 마세요.</p>
     </section>
 
-    <section class="card">
-      <h2>방 코드로 참가</h2>
-      <form id="join" class="row">
-        <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" aria-label="방 코드">
-        <button class="btn primary">참가</button>
-      </form>
-    </section>
+    <div id="member" class="stack" hidden>
+      <section class="card">
+        <div class="me-row">
+          <div><h2 id="me-name"></h2><p class="hint" id="me-record"></p></div>
+          <a class="btn small" id="admin-link" href="/admin.html" hidden>개발자</a>
+          <button type="button" class="btn small ghost" id="logout">로그아웃</button>
+        </div>
+        <div id="colors"></div>
+      </section>
 
-    <section class="card">
-      <h2>방 만들기</h2>
-      <form id="create">
-        <div id="create-settings"></div>
-        <button class="btn primary wide">방 만들기</button>
-      </form>
-    </section>
+      <section class="card">
+        <h2>방 코드로 참가</h2>
+        <form id="join" class="row">
+          <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" placeholder="ABCD" aria-label="방 코드">
+          <button class="btn primary">참가</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2>방 만들기</h2>
+        <form id="create">
+          <div id="create-settings"></div>
+          <button class="btn primary wide">방 만들기</button>
+        </form>
+      </section>
+
+      <details class="card" id="feedback">
+        <summary>건의하기</summary>
+        <form id="feedback-form">
+          <label class="field"><span>분류</span>
+            <select name="category"><option value="bug">버그</option><option value="idea">아이디어</option><option value="etc">기타</option></select>
+          </label>
+          <label class="field"><span>내용</span><textarea name="body" rows="4" maxlength="500" placeholder="5~500자"></textarea></label>
+          <button class="btn wide">보내기</button>
+        </form>
+        <div id="feedback-list" class="stack"></div>
+      </details>
+    </div>
 
     <details class="card">
       <summary>한 화면에서 돌아가며 하기</summary>
       <form id="local">
-        <p class="hint">기기 하나를 돌려 가며 합니다. 턴 타이머와 리더보드 기록은 없어요.</p>
+        <p class="hint">기기 하나를 돌려 가며 합니다. 로그인 없이 되고, 턴 타이머와 전적 기록은 없어요.</p>
         <label class="field"><span>이름 (쉼표로 구분, 2~8명)</span><input id="local-names" value="1번, 2번"></label>
         <div id="local-settings"></div>
         <button class="btn wide">시작</button>

@@ -18,6 +18,21 @@ export function h(tag, props = {}, ...children) {
 
 export const won = (n) => `${n}만`;
 
+/** body를 주면 POST. 실패하면 서버 문구와 status를 담아 던진다 */
+export async function api(path, body) {
+  let response;
+  try {
+    response = await fetch(`/api/${path}`, body === undefined
+      ? undefined
+      : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch {
+    throw Object.assign(new Error('서버에 연결하지 못했어요.'), { status: 0 });
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw Object.assign(new Error(data?.error ?? '요청에 실패했어요.'), { status: response.status });
+  return data;
+}
+
 export function toast(message) {
   document.querySelector('.toast')?.remove();
   const el = h('div', { class: 'toast', role: 'status' }, message);

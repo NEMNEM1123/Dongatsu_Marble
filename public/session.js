@@ -1,6 +1,7 @@
 // 게임 화면이 쓰는 두 가지 연결: 온라인(웹소켓)과 로컬 핫시트
-import { store } from './dom.js';
+import { store, api } from './dom.js';
 import { applyAction, resign, publicState } from './shared/rules.js';
+import { CLIENT_VERSION } from './shared/version.js';
 
 const PING_MS = 25_000;
 
@@ -44,65 +45,9 @@ export function localSession({ onView, onError, onFatal }) {
   };
 }
 
-/**
- * 자리 토큰은 localStorage에 저장한다.
- * 탭마다 Web Lock을 잡아서, 같은 브라우저의 다른 탭은 새 플레이어로 들어간다.
- */
-async function claimSeat(code) {
-  const key = `dm:seat:${code}`;
-  const lock = (token) =>
-    new Promise((resolve) => {
-      if (!navigator.locks) return resolve(true);
-      navigator.locks.request(`${key}:${token}`, { ifAvailable: true }, (held) => {
-        resolve(Boolean(held));
-        return held ? new Promise(() => {}) : undefined; // 탭이 닫힐 때까지 유지
-      });
-    });
-
-  let preferred = null;
-  try {
-    preferred = sessionStorage.getItem(key);
-  } catch {
-    // 무시
-  }
-  const saved = store.get(key, []);
-  const candidates = preferred ? [preferred, ...saved.filter((t) => t !== preferred)] : saved;
-  let mine = null;
-  for (const token of candidates) {
-    if (await lock(token)) {
-      mine = token;
-      break;
-    }
-  }
-  return {
-    get token() {
-      return mine;
-    },
-    async save(token) {
-      if (token !== mine) await lock(token);
-      mine = token;
-      store.set(key, [token, ...store.get(key, []).filter((t) => t !== token)].slice(0, 16));
-      try {
-        sessionStorage.setItem(key, token);
-      } catch {
-        // 무시
-      }
-    },
-    forget() {
-      store.set(key, store.get(key, []).filter((t) => t !== mine));
-      try {
-        sessionStorage.removeItem(key);
-      } catch {
-        // 무시
-      }
-      mine = null;
-    },
-  };
-}
-
-export function onlineSession(code, { onView, onError, onFatal, onStatus, getProfile }) {
+/** 자리는 로그인한 계정으로 구분한다 */
+export function onlineSession(code, { onView, onError, onFatal, onStatus, onAnnounce, onLoggedOut, getProfile }) {
   let socket;
-  let seat;
   let retry = 0;
   let pingTimer;
   let stopped = false;
@@ -114,16 +59,16 @@ export function onlineSession(code, { onView, onError, onFatal, onStatus, getPro
     socket.addEventListener('open', () => {
       retry = 0;
       onStatus('');
-      socket.send(JSON.stringify({ type: 'JOIN', token: seat.token, ...getProfile() }));
+      socket.send(JSON.stringify({ type: 'JOIN', v: CLIENT_VERSION, ...getProfile() }));
       clearInterval(pingTimer);
       pingTimer = setInterval(() => socket.readyState === WebSocket.OPEN && socket.send('ping'), PING_MS);
     });
 
-    socket.addEventListener('message', async (event) => {
+    socket.addEventListener('message', (event) => {
       if (event.data === 'pong') return;
       const data = JSON.parse(event.data);
-      if (data.type === 'welcome') await seat.save(data.token);
-      else if (data.type === 'room') onView({ ...data, clockOffset: data.now - Date.now() });
+      if (data.type === 'room') onView({ ...data, clockOffset: data.now - Date.now() });
+      else if (data.type === 'announce') onAnnounce(data.message);
       else if (data.type === 'error') {
         if (data.fatal) {
           stopped = true;
@@ -132,37 +77,42 @@ export function onlineSession(code, { onView, onError, onFatal, onStatus, getPro
       }
     });
 
-    socket.addEventListener('close', (event) => {
+    socket.addEventListener('close', async (event) => {
       clearInterval(pingTimer);
       if (stopped) return;
       if (event.code === 4001) {
         stopped = true;
-        onFatal('다른 창에서 같은 자리로 접속했어요.');
+        onFatal('다른 창에서 같은 계정으로 접속했어요.');
         return;
       }
       onStatus('연결이 끊겼어요. 다시 연결하는 중…');
+      // 로그인이 풀려서 거절된 것이라면 계속 시도해도 소용없다
+      try {
+        await api('me');
+      } catch (error) {
+        if (error.status === 401) {
+          stopped = true;
+          onLoggedOut();
+          return;
+        }
+      }
       retry += 1;
       setTimeout(connect, Math.min(10_000, 500 * 2 ** Math.min(retry, 5)));
     });
   }
 
   return {
-    async start() {
-      seat = await claimSeat(code);
-      connect();
-    },
-    needsName: () => !seat?.token,
+    start: connect,
     send(message) {
       if (socket?.readyState !== WebSocket.OPEN) return onError('아직 연결 중이에요.');
-      socket.send(JSON.stringify(message));
+      socket.send(JSON.stringify({ ...message, v: CLIENT_VERSION }));
     },
     resign() {
       this.send({ type: 'LEAVE' });
     },
-    leave({ inLobby }) {
+    leave() {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'LEAVE' }));
       stopped = true;
-      if (inLobby) seat?.forget();
     },
   };
 }

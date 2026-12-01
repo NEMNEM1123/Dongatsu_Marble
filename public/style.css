@@ -141,3 +141,21 @@ dialog::backdrop { background: rgba(40, 20, 8, .5); }
   .tokens { grid-template-columns: repeat(4, 2cqw); grid-auto-rows: 2cqw; }
   .token { width: 2cqw; height: 2cqw; font-size: 0; }
 }
+
+/* 계정 · 건의 · 공지 */
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.error { min-height: 1.3em; font-size: 13px; color: #b3180c; }
+.notice { padding: 12px 14px; border-radius: 12px; background: #fff3bf; font-weight: 700; text-align: center; }
+.me-row { display: flex; align-items: center; gap: 8px; }
+.me-row > div { margin-right: auto; min-width: 0; }
+select, textarea { font: inherit; font-size: 16px; width: 100%; padding: 10px 12px; border: 2px solid #e5c99f; border-radius: 10px; background: #fffdf8; color: var(--sauce); }
+textarea { resize: vertical; }
+.entry { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; border-top: 1px solid rgba(90, 46, 18, .14); }
+.entry.row-between { flex-direction: row; }
+#feedback-list { gap: 0; margin-top: 10px; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.reply { padding-left: 8px; font-weight: 700; }
+.btn.danger { background: #c92a2a; color: #fff; }
+.btn.danger:disabled { background: #cfc8bd; }
+.announce { position: fixed; top: 56px; left: 50%; z-index: 10; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: min(92vw, 560px); padding: 10px 14px; border-radius: 12px; background: #fff3bf; box-shadow: 0 6px 18px rgba(90, 46, 18, .3); font-size: 14px; }
+.announce span { flex: 1; overflow-wrap: anywhere; }

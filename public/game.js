@@ -1,5 +1,5 @@
 // 게임 화면. 서버(또는 로컬)가 준 상태를 그리고, 누른 행동만 보낸다
-import { $, h, won, toast, store, colorPicker, settingsForm } from './dom.js';
+import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.js';
 import { createBoard, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
 import {
@@ -45,7 +45,13 @@ const handlers = {
   onStatus(message) {
     $('#status').textContent = message || (isLocal ? '한 화면 모드' : `방 ${roomCode}`);
   },
-  getProfile: () => ({ name: store.get('dm:name', ''), color: store.get('dm:color') }),
+  onAnnounce(message) {
+    const banner = $('#announce');
+    banner.querySelector('span').textContent = message;
+    banner.hidden = false;
+  },
+  onLoggedOut: () => goToLogin(),
+  getProfile: () => ({ color: store.get('dm:color') }),
 };
 
 let session;
@@ -61,29 +67,18 @@ if (isLocal) {
   location.replace('/');
 }
 
-async function startOnline() {
-  // 자리 토큰도 닉네임도 없으면 먼저 묻는다 (초대 링크로 들어온 경우)
-  if (!store.get('dm:name', '') && !store.get(`dm:seat:${roomCode}`, []).length) await askName();
-  await session.start();
+/** 로그인하고 나면 이 방으로 돌아온다 */
+function goToLogin() {
+  location.replace(`/?next=${roomCode}`);
 }
 
-function askName() {
-  return new Promise((resolve) => {
-    const input = h('input', { maxLength: 10, placeholder: '닉네임', 'aria-label': '닉네임' });
-    const form = h('form', {
-      class: 'row',
-      onsubmit: (event) => {
-        event.preventDefault();
-        const name = input.value.trim();
-        if (!name) return;
-        store.set('dm:name', name);
-        closeDialog();
-        resolve();
-      },
-    }, input, h('button', { class: 'btn primary' }, '입장'));
-    showDialog(h('div', {}, h('h2', {}, `방 ${roomCode} 입장`), form), [], { sticky: true });
-    input.focus();
-  });
+async function startOnline() {
+  try {
+    await api('me');
+  } catch (error) {
+    if (error.status === 401) return goToLogin();
+  }
+  session.start();
 }
 
 function send(message) {
@@ -94,6 +89,8 @@ function send(message) {
 }
 
 // ───────── 대화상자 ─────────
+
+$('#announce button').addEventListener('click', () => { $('#announce').hidden = true; });
 
 dialog.addEventListener('cancel', (event) => dialogSticky && event.preventDefault());
 dialog.addEventListener('click', (event) => {
@@ -133,7 +130,7 @@ $('#leave').addEventListener('click', () => {
 });
 
 function exit() {
-  session.leave({ inLobby: !view?.game });
+  session.leave();
   location.href = '/';
 }
 

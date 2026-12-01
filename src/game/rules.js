@@ -260,7 +260,7 @@ function landOn(state, p) {
     } else {
       const rent = rentFor(state, tile.id, state.dice[0] + state.dice[1]);
       addLog(state, `${player.name} → ${nameOf(state, owner)}: ${tile.name} 통행료 ${rent}만`);
-      state.events.push({ k: 'rent', p, to: owner, amount: rent });
+      state.events.push({ k: 'rent', p, to: owner, tile: tile.id, amount: rent });
       charge(state, p, [{ to: owner, amount: rent }]);
     }
     return;
@@ -500,6 +500,7 @@ const HANDLERS = {
     state.players[p].money -= cost;
     state.owner[tile] = p;
     state.action = null;
+    state.events.push({ k: 'buy', p, tile });
     addLog(state, `${nameOf(state, p)}: ${TILES[tile].name} 구매 (-${cost}만)`);
     if (state.settings.monopolyWin && checkMonopolyWin(state, p)) return finish(state, 'monopoly', p);
     resolve(state);
@@ -513,6 +514,7 @@ const HANDLERS = {
     state.players[p].money -= cost;
     state.level[tile] += 1;
     state.action = null;
+    state.events.push({ k: 'build', p, tile });
     addLog(state, `${nameOf(state, p)}: ${TILES[tile].name} ${LEVEL_NAMES[state.level[tile]]} 오픈 (-${cost}만)`);
     resolve(state);
   },
