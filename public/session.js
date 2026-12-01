@@ -6,7 +6,7 @@ import { CLIENT_VERSION } from './shared/version.js';
 const PING_MS = 25_000;
 
 /** 한 기기에서 돌려 가며 하는 모드. 차례인 사람이 곧 '나' */
-export function localSession({ onView, onError, onFatal }) {
+export function localSession({ onView, onError, onFatal, onChat }) {
   let state = store.get('dm:local');
   const emit = () => {
     onView({
@@ -34,6 +34,11 @@ export function localSession({ onView, onError, onFatal }) {
       emit();
     },
     send(message) {
+      // 한 화면 모드의 이모티콘은 차례인 사람이 보낸 것으로 보여 주기만 한다
+      if (message.type === 'EMOTE') {
+        const { name, color } = state.players[state.turn];
+        return onChat({ seat: state.turn, name, color, emote: message.emote });
+      }
       apply((s) => applyAction(s, message));
     },
     resign() {
@@ -46,7 +51,7 @@ export function localSession({ onView, onError, onFatal }) {
 }
 
 /** 자리는 로그인한 계정으로 구분한다 */
-export function onlineSession(code, { onView, onError, onFatal, onStatus, onAnnounce, onLoggedOut, getProfile }) {
+export function onlineSession(code, { onView, onError, onFatal, onStatus, onAnnounce, onLoggedOut, onChat, onChatLog, getProfile }) {
   let socket;
   let retry = 0;
   let pingTimer;
@@ -69,6 +74,8 @@ export function onlineSession(code, { onView, onError, onFatal, onStatus, onAnno
       const data = JSON.parse(event.data);
       if (data.type === 'room') onView({ ...data, clockOffset: data.now - Date.now() });
       else if (data.type === 'announce') onAnnounce(data.message);
+      else if (data.type === 'chat') onChat(data.entry);
+      else if (data.type === 'chatLog') onChatLog(data.entries);
       else if (data.type === 'error') {
         if (data.fatal) {
           stopped = true;

@@ -403,10 +403,18 @@ def pawn():
     torus(0.1, 0.014, '#ffffff', (0, 0, 0.385), surface='tint', major=24, minor=6)
 
 
-def mascot():
-    """보드 가운데에 서 있는 돈가스 캐릭터"""
-    lathe([(0, 0), (0.62, 0), (0.64, 0.05), (0.55, 0.1), (0, 0.1)], '#fbf7ee')
-    torus(0.58, 0.014, '#e8651a', (0, 0, 0.082), surface='gloss', major=48)
+def mascot_face():
+    for side in (-1, 1):
+        ball(0.062, '#2b1b14', (side * 0.145, -0.2, 0.77), scale=(1, 0.55, 1.2), surface='gloss')
+        ball(0.021, '#ffffff', (side * 0.145 + 0.018, -0.237, 0.8), surface='gloss')
+    tube(bezier((-0.085, -0.212, 0.665), (0, -0.245, 0.55), (0.085, -0.212, 0.665), 14), 0.019, '#4a160c', 'gloss')
+
+
+def mascot(face=mascot_face, plate=True):
+    """보드 가운데에 서 있는 돈가스 캐릭터. 이모티콘은 표정만 바꿔 쓴다"""
+    if plate:
+        lathe([(0, 0), (0.62, 0), (0.64, 0.05), (0.55, 0.1), (0, 0.1)], '#fbf7ee')
+        torus(0.58, 0.014, '#e8651a', (0, 0, 0.082), surface='gloss', major=48)
     for side in (-1, 1):
         tube([(side * 0.17, 0, 0.34), (side * 0.19, -0.01, 0.13)], 0.055, '#b8620f')
         ball(0.095, '#7a3b18', (side * 0.19, -0.05, 0.14), scale=(1, 1.3, 0.62), surface='gloss')
@@ -432,14 +440,12 @@ def mascot():
         blob(0.022, rng.choice(['#f6c25a', '#e29a2c', '#c97516']), (x, -y if front else y, 0.72 + z),
              (rng.random(), rng.random(), rng.random()), sub=1, rough=0.25, smooth=False)
     for side in (-1, 1):
-        ball(0.062, '#2b1b14', (side * 0.145, -0.2, 0.77), scale=(1, 0.55, 1.2), surface='gloss')
-        ball(0.021, '#ffffff', (side * 0.145 + 0.018, -0.237, 0.8), surface='gloss')
         ball(0.058, '#ff7f6b', (side * 0.26, -0.185, 0.665), scale=(1.2, 0.35, 0.7))
         arm = bezier((side * 0.42, 0, 0.66), (side * 0.62, -0.04, 0.62),
                      (side * 0.6, -0.08, 0.88 if side > 0 else 0.5))
         tube(arm, 0.042, '#b8620f')
         ball(0.072, '#fffaf0', tuple(arm[-1]))
-    tube(bezier((-0.085, -0.212, 0.665), (0, -0.245, 0.55), (0.085, -0.212, 0.665), 14), 0.019, '#4a160c', 'gloss')
+    face()
     cyl(0.17, 0.13, '#fffdf8', (0, 0, 1.08), segments=32)
     for x, y, zz, r in ((0, 0, 1.31, 0.17), (-0.14, 0, 1.26, 0.12), (0.14, 0, 1.26, 0.12),
                         (0, -0.1, 1.25, 0.11), (0, 0.11, 1.26, 0.115)):

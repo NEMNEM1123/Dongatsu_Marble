@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createGame, applyAction, publicState, timeoutAction, resign, RuleError } from './game/rules.js';
 import { PLAYER_COLORS, normalizeSettings } from './game/tiles.js';
 import { newMatchStats, trackStats, summarizeMatch } from './insights.js';
+import { chatContent, allowChat, CHAT_HISTORY } from './chat.js';
 
 const TURN_MS = 30_000;
 const FOLLOWUP_MS = 10_000; // 시간 초과 뒤 이어지는 선택
@@ -12,7 +13,7 @@ const MAX_MESSAGE = 1024;
 const CLOSE_REPLACED = 4001;
 const CLOSE_GONE = 4004;
 
-const GAME_ACTIONS = new Set(['ROLL', 'PAY_ISLAND', 'USE_ESCAPE', 'BIKE', 'BUY', 'BUILD', 'PASS', 'END', 'SELL', 'AUTO_SELL']);
+const GAME_ACTIONS = new Set(['ROLL', 'PAY_ISLAND', 'USE_ESCAPE', 'BIKE', 'BUY', 'BUILD', 'ACQUIRE', 'PASS', 'END', 'SELL', 'AUTO_SELL']);
 
 export class Room extends DurableObject {
   constructor(ctx, env) {
@@ -20,8 +21,11 @@ export class Room extends DurableObject {
     this.room = null;
     this.messages = 0; // 요청량 추정용. 객체가 잠들면 사라져도 괜찮다
     this.reported = '';
+    this.chat = []; // 최근 대화. 게임 상태와 따로 저장한다
+    this.chatTimes = new Map(); // 계정별 보낸 시각 (도배 방지)
     ctx.blockConcurrencyWhile(async () => {
       this.room = (await ctx.storage.get('room')) ?? null;
+      this.chat = (await ctx.storage.get('chat')) ?? [];
     });
     // 핑은 객체를 깨우지 않고 응답한다
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -167,6 +171,7 @@ export class Room extends DurableObject {
     this.updateTimer(Date.now());
     await this.persist();
     this.broadcast();
+    this.send(ws, { type: 'chatLog', entries: this.chat });
   }
 
   freeColor(wanted) {
@@ -191,9 +196,15 @@ export class Room extends DurableObject {
     if (me === -1) throw new RuleError('먼저 방에 들어와 주세요.');
     const isHost = () => this.hostIndex(this.connectedUsers()) === me;
 
+    // 대화는 게임과 타이머를 건드리지 않는다
+    if (msg.type === 'CHAT' || msg.type === 'EMOTE') {
+      await this.say(userId, me, msg);
+      return;
+    }
+
     if (GAME_ACTIONS.has(msg.type)) {
       if (!room.game) throw new RuleError('아직 게임 전이에요.');
-      room.game = applyAction(room.game, { type: msg.type, to: msg.to, tile: msg.tile }, me);
+      room.game = applyAction(room.game, { type: msg.type, to: msg.to, tile: msg.tile, levels: msg.levels }, me);
       trackStats(room.stats, room.game.events);
       await this.afterAction();
       return;
@@ -242,6 +253,23 @@ export class Room extends DurableObject {
         throw new RuleError('알 수 없는 요청이에요.');
     }
     await this.afterAction();
+  }
+
+  async say(userId, seat, msg) {
+    const content = chatContent(msg);
+    if (!content) throw new RuleError('보낼 수 없는 내용이에요.');
+    const now = Date.now();
+    const times = allowChat(this.chatTimes.get(userId), now);
+    if (!times) throw new RuleError('조금 천천히 보내 주세요.');
+    this.chatTimes.set(userId, times);
+    const { name, color } = this.room.members[seat];
+    // 이름과 색은 서버가 붙인다. seat는 게임 중에는 플레이어 번호
+    const entry = { id: (this.chat.at(-1)?.id ?? 0) + 1, seat, name, color, ...content };
+    this.chat = [...this.chat, entry].slice(-CHAT_HISTORY);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.userOf(ws) !== null) this.send(ws, { type: 'chat', entry });
+    }
+    await this.ctx.storage.put('chat', this.chat);
   }
 
   async startGame(ws, userId, version) {
@@ -323,6 +351,7 @@ export class Room extends DurableObject {
   async forceClose(message) {
     for (const ws of this.ctx.getWebSockets()) this.drop(ws, message, CLOSE_GONE);
     this.room = null;
+    this.chat = [];
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }

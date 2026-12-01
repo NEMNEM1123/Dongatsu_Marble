@@ -9,6 +9,10 @@ export const ISLAND_TURNS = 3;
 export const ISLAND_FEE = 20;
 export const BIKE_FEE = 5;
 export const MAX_LEVEL = 3;
+/** 내 땅에 다시 왔을 때 한 번에 올릴 수 있는 가게 단계 */
+export const REVISIT_BUILD_LEVELS = 2;
+/** 남의 땅 매수가 = (땅값 + 지은 건설비) × 이 값 */
+export const ACQUIRE_MULTIPLIER = 2;
 export const LEVEL_MULTIPLIER = [1, 5, 12, 25];
 export const LEVEL_NAMES = ['땅', '1호점', '분점', '본점'];
 export const FACTORY_RENT = [0, 5, 10, 20, 40];
@@ -97,6 +101,19 @@ export const PLAYER_COLORS = [
 
 /** 살 수 있는 칸인지 */
 export const isOwnable = (tile) => tile.type === 'prop' || tile.type === 'factory' || tile.type === 'util';
+
+// 채팅과 이모티콘. 서버가 검사하고 화면이 그린다
+export const CHAT_MAX_LENGTH = 100;
+export const EMOTES = [
+  { id: 'hi', name: '안녕' },
+  { id: 'laugh', name: '크크' },
+  { id: 'love', name: '좋아' },
+  { id: 'wow', name: '헉' },
+  { id: 'cry', name: '흑흑' },
+  { id: 'angry', name: '부글' },
+  { id: 'sweat', name: '아차' },
+  { id: 'money', name: '대박' },
+];
 
 export const SETTING_LIMITS = {
   maxPlayers: { min: 2, max: 8, def: 8 },

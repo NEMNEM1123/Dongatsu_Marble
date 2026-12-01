@@ -769,6 +769,44 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
     return { x: ((v.x + 1) / 2) * stage.clientWidth, y: ((1 - v.y) / 2) * stage.clientHeight };
   }
 
+  // ───────── 말풍선 ─────────
+
+  const speaking = new Map(); // 플레이어 번호 → { el, until }
+
+  function silence(playerId) {
+    speaking.get(playerId)?.el.remove();
+    speaking.delete(playerId);
+  }
+
+  function followBubbles(now) {
+    const placed = []; // 먼저 놓은 말풍선의 자리
+    // 최근 것을 말 바로 위에 두고, 겹치는 이전 것은 위로 밀어 올린다
+    for (const [playerId, bubble] of [...speaking].reverse()) {
+      const item = pieces.get(playerId);
+      if (now > bubble.until || !item?.root.visible) {
+        silence(playerId);
+        continue;
+      }
+      const head = item.root.position.clone();
+      head.y += 1.05;
+      const { x, y } = screenOf(head);
+      const { offsetWidth: width, offsetHeight: height } = bubble.el;
+      const half = width / 2;
+      // 화면 밖으로 나가지 않게
+      const left = Math.min(stage.clientWidth - half - 4, Math.max(half + 4, x));
+      let bottom = Math.max(height + 4, y);
+      for (const other of [...placed].sort((a, b) => b.bottom - a.bottom)) {
+        const overlaps = Math.abs(other.left - left) < (other.width + width) / 2
+          && bottom > other.bottom - other.height && bottom - height < other.bottom;
+        if (overlaps) bottom = other.bottom - other.height - 4;
+      }
+      bottom = Math.max(height + 4, bottom);
+      placed.push({ left, bottom, width, height });
+      bubble.el.style.left = `${left}px`;
+      bubble.el.style.top = `${bottom}px`;
+    }
+  }
+
   // ───────── 고르기 ─────────
 
   const raycaster = new THREE.Raycaster();
@@ -846,6 +884,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
       arrow.rotation.y = now / 600;
     }
     controls.update();
+    followBubbles(now);
     renderer.render(scene, camera);
   });
 
@@ -858,6 +897,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
     reset() {
       for (const item of pieces.values()) scene.remove(item.root);
       pieces.clear();
+      for (const id of [...speaking.keys()]) silence(id);
       turnPiece = null;
       shownDice = '';
     },
@@ -928,6 +968,15 @@ export async function createBoard3D(stage, diceRoot, onTileClick) {
         }
       }
       arrange();
+    },
+
+    speak(playerId, content, tone) {
+      silence(playerId);
+      if (!pieces.get(playerId)?.root.visible) return;
+      const el = h('div', { class: `bubble ${tone}` }, content);
+      stage.append(el);
+      speaking.set(playerId, { el, until: performance.now() + (tone === 'sticker' ? 2800 : 4000) });
+      followBubbles(performance.now());
     },
 
     /** 칸 위로 떠오르는 글자 */

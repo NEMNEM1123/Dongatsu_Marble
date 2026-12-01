@@ -33,6 +33,16 @@
     </div></div></div>
     <aside>
       <ul id="players" class="players"></ul>
+      <section id="chat" class="chat" aria-label="채팅">
+        <div class="chat-head"><b>채팅</b><button id="bubble-toggle" class="btn ghost small" type="button">말풍선 끄기</button></div>
+        <ul id="chat-list" aria-live="polite"></ul>
+        <div id="emotes" class="emotes" role="group" aria-label="이모티콘" hidden></div>
+        <form id="chat-form" autocomplete="off">
+          <button id="emote-toggle" class="btn ghost emote-open" type="button" aria-label="이모티콘" aria-expanded="false"><img src="/assets/img/emote_laugh.webp" alt=""></button>
+          <input name="text" aria-label="채팅 입력" placeholder="메시지 입력">
+          <button class="btn primary small">보내기</button>
+        </form>
+      </section>
       <ul id="log" class="log" aria-label="게임 기록"></ul>
     </aside>
   </main>

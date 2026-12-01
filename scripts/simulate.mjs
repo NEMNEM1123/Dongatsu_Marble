@@ -105,7 +105,7 @@ async function playToEnd(clients) {
     const actor = clients[game.turn];
     await actor.until(() => actor.view.game.seq === game.seq, '동기화');
     let type = { roll: 'ROLL', island: 'ROLL', bike: 'ROLL', debt: 'AUTO_SELL' }[game.phase];
-    if (game.phase === 'action') type = game.action.kind === 'buy' ? 'BUY' : 'BUILD';
+    if (game.phase === 'action') type = game.action.kind.toUpperCase(); // buy, build, acquire
     if (game.phase === 'end') type = game.again ? 'ROLL' : 'END';
     actor.send({ type });
     await clients[0].until(() => clients[0].view.game.seq > game.seq, `${type} 처리`);

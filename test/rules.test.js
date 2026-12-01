@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createGame, applyAction, publicState, timeoutAction, resign, rentFor, totalAssets,
-  autoLiquidate, checkMonopolyWin, RuleError,
+  autoLiquidate, checkMonopolyWin, acquirePrice, RuleError,
 } from '../src/game/rules.js';
 import { TILES, GROUPS, CARDS, isOwnable } from '../src/game/tiles.js';
 import { rollDie } from '../src/game/rng.js';
@@ -70,7 +70,7 @@ describe('기본 흐름', () => {
     s = act(s, 'BUY');
     expect(s.owner[3]).toBe(0);
     expect(s.players[0].money).toBe(192);
-    s = act(s, 'END');
+    s = act(act(s, 'PASS'), 'END');
     expect(s.turn).toBe(1);
     expect(s.phase).toBe('roll');
   });
@@ -86,16 +86,6 @@ describe('기본 흐름', () => {
     const s = game();
     s.players[0].pos = 38;
     expect(act(rig(s, 1, 3), 'ROLL').players[0].money).toBe(220);
-  });
-
-  it('내 땅에 도착하면 한 단계씩, 본점까지만 짓는다', () => {
-    let s = own(game(), 0, [3]);
-    s = act(rig(s, 1, 2), 'ROLL');
-    expect(s.action).toMatchObject({ kind: 'build', tile: 3, cost: 5 });
-    s = act(s, 'BUILD');
-    expect(s.level[3]).toBe(1);
-    const maxed = own(game(), 0, [3], 3);
-    expect(act(rig(maxed, 1, 2), 'ROLL').phase).toBe('end');
   });
 
   it('세금은 축제 기금으로 가고 축제 칸에서 받는다', () => {
@@ -131,6 +121,119 @@ describe('기본 흐름', () => {
   });
 });
 
+describe('가게 건설', () => {
+  const arrive = (state) => act(rig(state, 1, 2), 'ROLL'); // 3번 왕돈가스 (땅값 8, 건설비 5)
+
+  it('처음 땅을 사면 바로 1호점까지 열 수 있다', () => {
+    let s = act(arrive(game()), 'BUY');
+    expect(s.phase).toBe('action');
+    expect(s.action).toEqual({ kind: 'build', tile: 3, cost: 5, max: 1 });
+    expect(() => act(s, 'BUILD', { levels: 2 })).toThrow(RuleError);
+    s = act(s, 'BUILD');
+    expect(s.level[3]).toBe(1);
+    expect(s.players[0].money).toBe(187);
+    expect(s.phase).toBe('end');
+  });
+
+  it('건설비가 없거나 가게를 못 짓는 땅이면 묻지 않는다', () => {
+    const poor = game();
+    poor.players[0].money = 12;
+    expect(act(arrive(poor), 'BUY').phase).toBe('end');
+    const factory = act(act(rig(game(), 2, 3), 'ROLL'), 'BUY'); // 5번 공장
+    expect(factory.phase).toBe('end');
+  });
+
+  it('다시 오면 한 번에 두 단계까지', () => {
+    const s = arrive(own(game(), 0, [3]));
+    expect(s.action).toEqual({ kind: 'build', tile: 3, cost: 5, max: 2 });
+    const two = act(s, 'BUILD', { levels: 2 });
+    expect(two.level[3]).toBe(2);
+    expect(two.players[0].money).toBe(190);
+    expect(two.events).toContainEqual({ k: 'build', p: 0, tile: 3, levels: 2 });
+    expect(act(s, 'BUILD', { levels: 1 }).level[3]).toBe(1);
+    for (const levels of [0, 3, 1.5, '2', null]) expect(() => act(s, 'BUILD', { levels })).toThrow(RuleError);
+  });
+
+  it('돈과 남은 단계만큼만, 본점이면 묻지 않는다', () => {
+    const poor = own(game(), 0, [3]);
+    poor.players[0].money = 9;
+    expect(arrive(poor).action.max).toBe(1);
+    expect(arrive(own(game(), 0, [3], 2)).action.max).toBe(1);
+    expect(arrive(own(game(), 0, [3], 3)).phase).toBe('end');
+  });
+});
+
+describe('남의 땅 매수', () => {
+  const arrive = (state) => act(rig(state, 1, 2), 'ROLL');
+
+  it('가격은 땅값과 건설비의 2배', () => {
+    expect(acquirePrice(own(game(), 1, [3]), 3)).toBe(16);
+    expect(acquirePrice(own(game(), 1, [3], 3), 3)).toBe(46);
+    expect(acquirePrice(own(game(), 1, [5]), 5)).toBe(40);
+  });
+
+  it('통행료를 낸 뒤 매수하면 가게째 넘어오고 돈은 주인이 받는다', () => {
+    let s = arrive(own(game(), 1, [3], 1)); // 통행료 5
+    expect(s.action).toEqual({ kind: 'acquire', tile: 3, owner: 1, cost: 26 });
+    expect(s.players.map((p) => p.money)).toEqual([195, 205]);
+    s = act(s, 'ACQUIRE');
+    expect(s.owner[3]).toBe(0);
+    expect(s.level[3]).toBe(1);
+    expect(s.players.map((p) => p.money)).toEqual([169, 231]);
+    expect(s.phase).toBe('end');
+    expect(s.offer).toBeNull();
+  });
+
+  it('패스할 수 있고, 시간 초과면 사지 않는다', () => {
+    const s = arrive(own(game(), 1, [3]));
+    expect(timeoutAction(s)).toEqual({ type: 'PASS' });
+    const next = act(s, 'PASS');
+    expect(next.owner[3]).toBe(1);
+    expect(next.phase).toBe('end');
+  });
+
+  it('통행료를 낸 뒤 돈이 모자라면 묻지 않는다', () => {
+    const s = own(game(), 1, [3]);
+    s.players[0].money = 16; // 통행료 1을 내면 15
+    expect(arrive(s).phase).toBe('end');
+  });
+
+  it('해당하지 않는 선택에는 쓸 수 없다', () => {
+    expect(() => act(arrive(game()), 'ACQUIRE')).toThrow(RuleError);
+    expect(() => act(arrive(own(game(), 1, [3])), 'BUY')).toThrow(RuleError);
+    expect(() => act(arrive(own(game(), 1, [3])), 'BUILD')).toThrow(RuleError);
+  });
+
+  it('직접 매각으로 통행료를 낸 다음에 묻는다', () => {
+    const s = own(own(game(2, { manualSell: true }), 1, [3], 2), 0, [37, 39]);
+    s.players[0].money = 40;
+    s.level[3] = 3; // 통행료 25
+    s.players[0].money = 20;
+    let next = arrive(s);
+    expect(next.phase).toBe('debt');
+    expect(next.action).toBeNull();
+    next = act(next, 'SELL', { tile: 39 }); // +20 → 40, 25 지불 후 15
+    expect(next.phase).toBe('end'); // 매수가 46에는 모자란다
+    const rich = structuredClone(arrive(s));
+    rich.players[0].money = 100;
+    expect(act(rich, 'AUTO_SELL').action).toMatchObject({ kind: 'acquire', cost: 46 });
+  });
+
+  it('주인이 기권하면 제안이 사라진다', () => {
+    const s = arrive(own(game(3), 1, [3]));
+    const next = resign(s, 1);
+    expect(next.action).toBeNull();
+    expect(next.phase).toBe('end');
+    expect(next.turn).toBe(0);
+    expect(resign(s, 2).action).toMatchObject({ kind: 'acquire' });
+  });
+
+  it('매수로도 독점 승리가 된다', () => {
+    const s = own(own(game(2, { monopolyWin: true }), 0, [1, 4, 5, 6, 8, 9]), 1, [3]);
+    expect(act(arrive(s), 'ACQUIRE').result).toMatchObject({ reason: 'monopoly', winner: 0 });
+  });
+});
+
 describe('통행료', () => {
   it('전설의 돈가스: 기본 5만, 본점 125만', () => {
     const s = own(game(), 1, [39]);
@@ -162,7 +265,6 @@ describe('통행료', () => {
     const s = act(rig(own(game(), 1, [3]), 1, 2), 'ROLL');
     expect(s.players[0].money).toBe(199);
     expect(s.players[1].money).toBe(201);
-    expect(s.phase).toBe('end');
   });
 });
 
@@ -455,7 +557,10 @@ describe('무작위 대전', () => {
       );
       for (let step = 0; step < 6000 && s.phase !== 'gameover'; step++) {
         let action = timeoutAction(s);
-        if (s.phase === 'action' && chance(4) > 0) action = { type: s.action.kind === 'buy' ? 'BUY' : 'BUILD' };
+        if (s.phase === 'action' && chance(4) > 0) {
+          action = { type: s.action.kind.toUpperCase() };
+          if (s.action.kind === 'build') action.levels = 1 + chance(s.action.max);
+        }
         if (s.phase === 'bike' && s.players[s.turn].money >= 5 && chance(2)) action = { type: 'BIKE', to: chance(30) };
         if (s.phase === 'debt' && chance(2)) action = { type: 'SELL', tile: s.owner.indexOf(s.turn) };
         if (s.phase === 'island' && s.players[s.turn].money >= 20 && chance(3) === 0) action = { type: 'PAY_ISLAND' };

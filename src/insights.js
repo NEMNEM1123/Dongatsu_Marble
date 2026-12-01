@@ -16,7 +16,7 @@ export function trackStats(stats, events, kind = 'player') {
   else stats.actions += 1;
   for (const event of events) {
     if (event.k === 'buy') tileEntry(stats, event.tile).buys += 1;
-    else if (event.k === 'build') tileEntry(stats, event.tile).builds += 1;
+    else if (event.k === 'build') tileEntry(stats, event.tile).builds += event.levels;
     else if (event.k === 'rent') {
       const entry = tileEntry(stats, event.tile);
       entry.rents += 1;

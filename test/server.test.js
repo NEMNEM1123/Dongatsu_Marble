@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { nicknameProblem, passwordProblem, cleanText, hashPassword, safeEqual, randomHex, dayOf } from '../src/accounts.js';
 import { newMatchStats, trackStats, summarizeMatch } from '../src/insights.js';
+import { chatContent, allowChat } from '../src/chat.js';
 import { createGame, applyAction, timeoutAction } from '../src/game/rules.js';
 
 describe('계정 검사', () => {
@@ -39,6 +40,29 @@ describe('계정 검사', () => {
   });
 });
 
+describe('채팅', () => {
+  it('글은 한 줄로 정리하고 100자까지', () => {
+    expect(chatContent({ type: 'CHAT', text: '  안녕\n\n  하세요\u0000 ' })).toEqual({ text: '안녕 하세요' });
+    expect(chatContent({ type: 'CHAT', text: '가'.repeat(100) })).not.toBeNull();
+    for (const text of ['', '  \n ', '가'.repeat(101), undefined, 7, { a: 1 }]) {
+      expect(chatContent({ type: 'CHAT', text })).toBeNull();
+    }
+  });
+
+  it('이모티콘은 정해진 것만, 다른 필드는 버린다', () => {
+    expect(chatContent({ type: 'EMOTE', emote: 'hi', text: '몰래' })).toEqual({ emote: 'hi' });
+    for (const emote of ['nope', '../x', '', undefined]) expect(chatContent({ type: 'EMOTE', emote })).toBeNull();
+  });
+
+  it('6초에 5개까지', () => {
+    let times;
+    for (let i = 0; i < 5; i++) times = allowChat(times, 1000 + i);
+    expect(times).toHaveLength(5);
+    expect(allowChat(times, 2000)).toBeNull();
+    expect(allowChat(times, 7000)).toHaveLength(5);
+  });
+});
+
 describe('판 통계', () => {
   it('끝까지 진행한 판의 구매·통행료·카드가 요약에 담긴다', () => {
     let game = createGame(['가', '나', '다'].map((name) => ({ name, color: '#000' })), { maxRounds: 20 }, 11);
@@ -46,7 +70,7 @@ describe('판 통계', () => {
     let buys = 0;
     let rentTotal = 0;
     for (let i = 0; i < 2000 && game.phase !== 'gameover'; i++) {
-      const action = game.phase === 'action' ? { type: game.action.kind === 'buy' ? 'BUY' : 'BUILD' } : timeoutAction(game);
+      const action = game.phase === 'action' ? { type: game.action.kind.toUpperCase() } : timeoutAction(game);
       if (action.type === 'BUY') buys += 1;
       game = applyAction(game, action);
       rentTotal += game.events.filter((e) => e.k === 'rent').reduce((sum, e) => sum + e.amount, 0);

@@ -3,7 +3,7 @@
 import {
   TILES, GROUPS, CARDS, ESCAPE_CARD, BOARD_SIZE, SALARY, ISLAND_TILE, BIKE_TILE,
   ISLAND_TURNS, ISLAND_FEE, BIKE_FEE, MAX_LEVEL, LEVEL_MULTIPLIER, LEVEL_NAMES,
-  FACTORY_RENT, UTIL_MULTIPLIER, isOwnable, normalizeSettings,
+  FACTORY_RENT, UTIL_MULTIPLIER, REVISIT_BUILD_LEVELS, ACQUIRE_MULTIPLIER, isOwnable, normalizeSettings,
 } from './tiles.js';
 import { rollDie, shuffle } from './rng.js';
 
@@ -40,7 +40,10 @@ export function createGame(players, settings = {}, seed = 1) {
     again: false,
     dice: [0, 0],
     phase: 'roll',
-    action: null, // { kind: 'buy' | 'build', tile, cost }
+    // { kind: 'buy', tile, cost } | { kind: 'build', tile, cost(1단계 값), max(단계 수) }
+    // | { kind: 'acquire', tile, cost, owner }
+    action: null,
+    offer: null, // 통행료를 낸 뒤 매수를 물어볼 땅 { tile, owner }
     debt: null, // { player, payments: [{ to, amount }] }
     result: null,
     bankruptOrder: [],
@@ -86,11 +89,16 @@ export function rentFor(state, tileId, diceSum = 0) {
 
 /** 땅과 가게를 제값으로 친 총자산 */
 export function totalAssets(state, p) {
-  return tilesOwnedBy(state, p).reduce(
-    (sum, t) => sum + t.price + (t.type === 'prop' ? state.level[t.id] * GROUPS[t.group].buildCost : 0),
-    state.players[p].money,
-  );
+  return tilesOwnedBy(state, p).reduce((sum, t) => sum + investedIn(state, t.id), state.players[p].money);
 }
+
+const investedIn = (state, tileId) => {
+  const tile = TILES[tileId];
+  return tile.price + (tile.type === 'prop' ? state.level[tileId] * GROUPS[tile.group].buildCost : 0);
+};
+
+/** 남의 땅을 사들일 때 주인에게 주는 돈 */
+export const acquirePrice = (state, tileId) => investedIn(state, tileId) * ACQUIRE_MULTIPLIER;
 
 /** 이 칸에서 지금 팔 수 있는 것 한 개와 받는 돈 */
 export function saleOf(state, tileId) {
@@ -243,6 +251,15 @@ function sendToIsland(state, p) {
   addLog(state, `${player.name}: 튀김기 수리중에 갇혔어요`);
 }
 
+/** 가게를 지을 수 있으면 건설 선택을 연다. 돈과 남은 단계 안에서 levels까지 */
+function offerBuild(state, p, tileId, levels) {
+  const tile = TILES[tileId];
+  if (tile.type !== 'prop') return;
+  const cost = GROUPS[tile.group].buildCost;
+  const max = Math.min(levels, MAX_LEVEL - state.level[tileId], Math.floor(state.players[p].money / cost));
+  if (max > 0) state.action = { kind: 'build', tile: tileId, cost, max };
+}
+
 function landOn(state, p) {
   const player = state.players[p];
   const tile = TILES[player.pos];
@@ -253,15 +270,13 @@ function landOn(state, p) {
       if (player.money >= tile.price) state.action = { kind: 'buy', tile: tile.id, cost: tile.price };
       else addLog(state, `${player.name}: ${tile.name}을 살 돈이 모자라요`);
     } else if (owner === p) {
-      if (tile.type === 'prop' && state.level[tile.id] < MAX_LEVEL) {
-        const cost = GROUPS[tile.group].buildCost;
-        if (player.money >= cost) state.action = { kind: 'build', tile: tile.id, cost };
-      }
+      offerBuild(state, p, tile.id, REVISIT_BUILD_LEVELS);
     } else {
       const rent = rentFor(state, tile.id, state.dice[0] + state.dice[1]);
       addLog(state, `${player.name} → ${nameOf(state, owner)}: ${tile.name} 통행료 ${rent}만`);
       state.events.push({ k: 'rent', p, to: owner, tile: tile.id, amount: rent });
       charge(state, p, [{ to: owner, amount: rent }]);
+      state.offer = { tile: tile.id, owner };
     }
     return;
   }
@@ -368,6 +383,7 @@ function finish(state, reason, winner = null) {
   state.result = { reason, winner: table[0].player, ranking: table };
   state.phase = 'gameover';
   state.action = null;
+  state.offer = null;
   state.debt = null;
   state.again = false;
   const why = { survivor: '마지막 생존', rounds: '총자산 1위', monopoly: '독점 승리' }[reason];
@@ -387,6 +403,7 @@ function nextTurn(state) {
   state.doubles = 0;
   state.again = false;
   state.action = null;
+  state.offer = null;
   state.debt = null;
   if (wrapped) {
     if (state.round >= state.maxRounds) return finish(state, 'rounds');
@@ -396,10 +413,20 @@ function nextTurn(state) {
   state.phase = turnPhase(state.players[next]);
 }
 
+/** 통행료를 다 낸 뒤에도 주인이 그대로고 돈이 되면 매수를 물어본다 */
+function openAcquire(state) {
+  const { offer } = state;
+  state.offer = null;
+  if (!offer || state.owner[offer.tile] !== offer.owner) return;
+  const cost = acquirePrice(state, offer.tile);
+  if (state.players[state.turn].money >= cost) state.action = { kind: 'acquire', ...offer, cost };
+}
+
 /** 도착 처리 뒤 다음 phase를 정한다 */
 function resolve(state) {
   if (alive(state).length <= 1) return finish(state, 'survivor');
   if (state.players[state.turn].bankrupt) return nextTurn(state);
+  if (!state.debt) openAcquire(state);
   if (state.debt) state.phase = 'debt';
   else if (state.action) state.phase = 'action';
   else state.phase = 'end';
@@ -503,19 +530,37 @@ const HANDLERS = {
     state.events.push({ k: 'buy', p, tile });
     addLog(state, `${nameOf(state, p)}: ${TILES[tile].name} 구매 (-${cost}만)`);
     if (state.settings.monopolyWin && checkMonopolyWin(state, p)) return finish(state, 'monopoly', p);
+    offerBuild(state, p, tile, 1); // 처음 살 때는 1호점까지
     resolve(state);
   },
 
-  BUILD(state) {
+  /** levels를 안 주면 1단계 */
+  BUILD(state, { levels = 1 }) {
     need(state, 'action');
-    const { kind, tile, cost } = state.action;
+    const { kind, tile, cost, max = 1 } = state.action;
     if (kind !== 'build') throw new RuleError('지을 수 있는 가게가 없어요.');
+    if (!Number.isInteger(levels) || levels < 1 || levels > max) throw new RuleError('그만큼은 지을 수 없어요.');
+    const p = state.turn;
+    state.players[p].money -= cost * levels;
+    state.level[tile] += levels;
+    state.action = null;
+    state.events.push({ k: 'build', p, tile, levels });
+    addLog(state, `${nameOf(state, p)}: ${TILES[tile].name} ${LEVEL_NAMES[state.level[tile]]} 오픈 (-${cost * levels}만)`);
+    resolve(state);
+  },
+
+  ACQUIRE(state) {
+    need(state, 'action');
+    const { kind, tile, cost, owner } = state.action;
+    if (kind !== 'acquire') throw new RuleError('매수할 수 있는 땅이 아니에요.');
     const p = state.turn;
     state.players[p].money -= cost;
-    state.level[tile] += 1;
+    credit(state, owner, cost);
+    state.owner[tile] = p;
     state.action = null;
-    state.events.push({ k: 'build', p, tile });
-    addLog(state, `${nameOf(state, p)}: ${TILES[tile].name} ${LEVEL_NAMES[state.level[tile]]} 오픈 (-${cost}만)`);
+    state.events.push({ k: 'acquire', p, from: owner, tile, amount: cost });
+    addLog(state, `${nameOf(state, p)} → ${nameOf(state, owner)}: ${TILES[tile].name} 매수 (-${cost}만)`);
+    if (state.settings.monopolyWin && checkMonopolyWin(state, p)) return finish(state, 'monopoly', p);
     resolve(state);
   },
 
@@ -589,7 +634,11 @@ export function resign(state, p) {
   declareBankrupt(next, p);
   if (alive(next).length <= 1) finish(next, 'survivor');
   else if (next.turn === p) nextTurn(next);
-  else if (next.debt) {
+  else if (next.action?.kind === 'acquire' && next.action.owner === p) {
+    // 팔 사람이 나가서 땅이 은행으로 돌아갔다
+    next.action = null;
+    resolve(next);
+  } else if (next.debt) {
     // 받을 사람이 나갔으면 그 몫은 은행으로
     next.debt.payments = next.debt.payments.map((x) => (x.to === p ? { ...x, to: 'bank' } : x));
   }

@@ -2,17 +2,25 @@
 import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.js';
 import { createBoard, tileImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
+import { createChat, bubbleContent } from './chat.js';
 import {
   TILES, GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, BIKE_TILE,
-  LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, isOwnable,
+  LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, ACQUIRE_MULTIPLIER, isOwnable,
 } from './shared/tiles.js';
-import { rentFor, totalAssets, saleOf, liquidationValue } from './shared/rules.js';
+import { rentFor, totalAssets, saleOf, liquidationValue, acquirePrice } from './shared/rules.js';
 
 const params = new URLSearchParams(location.search);
 const isLocal = params.has('local');
 const roomCode = (params.get('room') ?? '').toUpperCase();
 
 const board = await openBoard();
+const chat = createChat({
+  local: isLocal,
+  send: (message) => session.send(message), // 대화는 행동 대기(busy)와 상관없다
+  onBubble: (entry) => {
+    if (view?.game) board.speak(entry.seat, bubbleContent(entry), entry.emote ? 'sticker' : 'talk');
+  },
+});
 const dialog = $('#info');
 let dialogSticky = false;
 let view = null; // 화면에 그려진 상태
@@ -88,6 +96,8 @@ const handlers = {
     banner.hidden = false;
   },
   onLoggedOut: () => goToLogin(),
+  onChat: (entry) => chat.add(entry),
+  onChatLog: (entries) => chat.reset(entries),
   getProfile: () => ({ color: store.get('dm:color') }),
 };
 
@@ -219,6 +229,10 @@ async function animate(next) {
     } else if (event.k === 'buy' || event.k === 'build') {
       board.effect(event.tile, event.k === 'buy' ? '구매!' : `${LEVEL_NAMES[game.level[event.tile]]} 오픈!`, 'good');
       await sleep(500);
+    } else if (event.k === 'acquire') {
+      $('#message').textContent = `${game.players[event.p].name}님이 ${game.players[event.from].name}의 ${TILES[event.tile].name}을(를) 매수! ${won(event.amount)}`;
+      board.effect(event.tile, '매수!', 'good');
+      await sleep(1100);
     } else if (event.k === 'bankrupt') {
       $('#message').textContent = `💥 ${game.players[event.p].name} 파산!`;
       await sleep(1200);
@@ -303,18 +317,27 @@ function renderCenter() {
       break;
     }
     case 'action': {
-      const { kind, tile, cost } = game.action;
+      const { kind, tile, cost, max = 1, owner } = game.action;
       const info = TILES[tile];
       parts.push(h('img', { class: 'offer', src: tileImage(info), alt: '' }));
       if (kind === 'buy') {
         parts.push(h('span', {}, `${info.name} · ${won(cost)}`));
-        add(actionButton(`구매 (${won(cost)})`, { type: 'BUY' }, { primary: true }), actionButton('패스', { type: 'PASS' }));
+        add(actionButton(`구매 (${won(cost)})`, { type: 'BUY' }, { primary: true }));
+      } else if (kind === 'acquire') {
+        parts.push(h('span', {}, `${game.players[owner].name}의 ${info.name}(${LEVEL_NAMES[game.level[tile]]})을 매수할까요?`));
+        add(actionButton(`매수 (${won(cost)})`, { type: 'ACQUIRE' }, { primary: true }));
       } else {
-        const next = LEVEL_NAMES[game.level[tile] + 1];
-        parts.push(h('span', {}, `${info.name}에 ${next} 열기`));
-        add(actionButton(`${next} 오픈 (${won(cost)})`, { type: 'BUILD' }, { primary: true }), actionButton('패스', { type: 'PASS' }));
+        const level = game.level[tile];
+        parts.push(h('span', {}, `${info.name}에 가게 열기`));
+        // 많이 올리는 쪽을 앞에 둔다
+        for (let levels = max; levels >= 1; levels--) {
+          add(actionButton(
+            `${LEVEL_NAMES[level + levels]}${levels > 1 ? `까지 ${levels}단계` : ' 오픈'} (${won(cost * levels)})`,
+            { type: 'BUILD', levels }, { primary: levels === max }));
+        }
       }
-      add(h('button', { type: 'button', class: 'btn ghost', onclick: () => showTile(tile) }, '통행료 보기'));
+      add(actionButton('패스', { type: 'PASS' }),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => showTile(tile) }, '통행료 보기'));
       break;
     }
     case 'debt': {
@@ -442,13 +465,17 @@ function showTile(id) {
     if (owner >= 0) {
       row('주인', `${game.players[owner].name} (${LEVEL_NAMES[game.level[id]]})`);
       row('지금 통행료', tile.type === 'util' ? '주사위 합에 따라' : won(rentFor(game, id)));
+      row('지금 매수가', won(acquirePrice(game, id)));
     }
   }
   showDialog(h('div', {},
     h('img', { class: 'portrait', src: tileImage(tile), alt: `${tile.name} 3D 이미지` }),
     h('h2', {}, tile.name),
     descriptions[tile.type] ? h('p', {}, descriptions[tile.type]) : null,
-    h('table', {}, h('tbody', {}, rows))));
+    h('table', {}, h('tbody', {}, rows)),
+    isOwnable(tile) ? h('p', { class: 'hint rule' },
+      `남의 땅은 통행료를 낸 뒤 (땅값 + 건설비)의 ${ACQUIRE_MULTIPLIER}배로 매수할 수 있어요.`
+      + (tile.type === 'prop' ? ' 가게는 살 때 1호점까지, 다시 왔을 때 한 번에 2단계까지 올릴 수 있어요.' : '')) : null));
 }
 
 // ───────── 대기실 ─────────

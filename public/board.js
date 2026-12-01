@@ -40,6 +40,7 @@ export function createBoard(root, diceRoot, onTileClick) {
   });
 
   const pieces = new Map(); // 플레이어 번호 → 말 요소
+  const speaking = new Map(); // 플레이어 번호 → 말풍선
 
   function piece(player) {
     let el = pieces.get(player.id);
@@ -73,6 +74,21 @@ export function createBoard(root, diceRoot, onTileClick) {
     },
 
     effect() {}, // 3D 보드에만 있는 연출
+
+    /** 말 위에 말풍선. 말이 화면에 없으면(파산 등) 대화창에만 남는다 */
+    speak(playerId, content, tone) {
+      speaking.get(playerId)?.remove();
+      const token = pieces.get(playerId);
+      if (!token?.isConnected) return;
+      const rect = token.getBoundingClientRect();
+      const el = h('div', { class: `bubble floating ${tone}` }, content);
+      document.body.append(el);
+      const half = (tone === 'sticker' ? 100 : 180) / 2;
+      el.style.left = `${Math.min(window.innerWidth - half - 4, Math.max(half + 4, rect.x + rect.width / 2))}px`;
+      el.style.top = `${Math.max(90, rect.y)}px`;
+      speaking.set(playerId, el);
+      setTimeout(() => el.remove(), tone === 'sticker' ? 2800 : 4000);
+    },
 
     reset() {
       for (const el of pieces.values()) el.remove();

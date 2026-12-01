@@ -12,6 +12,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import kit  # noqa: E402
+from emotes import EMOTE_MODELS  # noqa: E402
 from food import FOODS  # noqa: E402
 from places import EXTRAS, PLACES  # noqa: E402
 
@@ -133,6 +134,7 @@ def untint():
 def models():
     table = {f'tile{i}': fn for i, fn in {**FOODS, **PLACES}.items()}
     table.update(EXTRAS)
+    table.update(EMOTE_MODELS)  # 이미지만 쓰고 GLB에서는 뺀다. 기존 모델의 시드가 안 바뀌게 맨 뒤에 둔다
     return table
 
 
@@ -150,7 +152,10 @@ def main():
     print(f'models={len(objects)} verts={total}')
 
     if not only:
-        bpy.ops.export_scene.gltf(
+        bpy.ops.object.select_all(action='DESELECT')
+        for name, obj in objects.items():
+            obj.select_set(name not in EMOTE_MODELS)
+        bpy.ops.export_scene.gltf(use_selection=True,
             filepath=os.path.join(OUT, 'models.glb'), export_format='GLB', export_apply=True,
             export_yup=True, export_texcoords=False, export_materials='EXPORT',
             export_vertex_color='MATERIAL',
@@ -166,8 +171,10 @@ def main():
         obj.hide_render = False
         if name.startswith('store') or name == 'pawn':
             tint('#e8651a')
-        elevation = 20 if name in ('mascot', 'pawn') else 31
-        frame(cam, [obj], 360, 360, elevation, -14)
+        if name in EMOTE_MODELS:
+            frame(cam, [obj], 256, 256, 8, 0, 1.03)
+        else:
+            frame(cam, [obj], 360, 360, 20 if name in ('mascot', 'pawn') else 31, -14)
         shot(os.path.join(THUMBS, f'{name}.webp'))
         if name.startswith('store') or name == 'pawn':
             untint()
