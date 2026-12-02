@@ -26,6 +26,11 @@ const COARSE = window.matchMedia('(pointer: coarse)').matches;
 const PPU = 240; // 칸 글자 텍스처의 해상도 (단위당 픽셀). 확대해도 읽히게
 const IDLE_FRAME_MS = 30; // 움직임이 없을 때는 초당 약 30번만 그린다
 const UP = new THREE.Vector3(0, 1, 0);
+// 화질 설정: 화면 1px을 몇 배로 그릴지. 'auto'는 기기에 맞춘다
+const QUALITY_RATIO = { low: 1, normal: 1.5, high: 2, ultra: 3 };
+const MAX_PIXELS = COARSE ? 6e6 : 16e6; // 큰 화면에서 높은 화질을 골라도 메모리가 넘치지 않게
+// 드론 시점 키. 한글 입력 상태에서도 되도록 글자가 아니라 자판 위치(code)로 본다
+const DRONE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF']);
 const QUARTER = Math.PI / 2;
 const STEP_MS = 150;
 const DICE_SIZE = 0.78;
@@ -258,11 +263,15 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
 
   // WebGL을 못 쓰면 여기서 예외가 나고 2D 보드로 넘어간다
   const deviceRatio = window.devicePixelRatio || 1;
+  // 브라우저를 줌 아웃해 화면 배율이 1보다 작아져도 흐려지지 않게 아래를 받친다
+  const autoRatio = () => THREE.MathUtils.clamp(window.devicePixelRatio || 1, COARSE ? 1 : 1.5, COARSE ? 1.75 : 2);
   // 화소가 촘촘한 터치 화면은 안티앨리어싱 없이도 매끈하므로 끈다
   const renderer = new THREE.WebGLRenderer({
     antialias: !(COARSE && deviceRatio >= 2), alpha: true, stencil: true, powerPreference: 'high-performance',
   });
-  let pixelRatio = Math.min(deviceRatio, COARSE ? 1.75 : 2);
+  let quality = 'auto';
+  let slowDrop = 0; // 자동 화질에서 느려서 낮춘 만큼
+  let pixelRatio = autoRatio();
   renderer.setPixelRatio(pixelRatio);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -934,7 +943,6 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   controls.minPolarAngle = 0.02;
   controls.maxPolarAngle = Math.PI * 0.43;
   controls.screenSpacePanning = false;
-  controls.zoomToCursor = true;
   // 터치: 한 손가락은 돌리기, 두 손가락은 확대·이동. 손가락 끌기는 조금 느리게 해서 놓치지 않게 한다
   controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   controls.rotateSpeed = COARSE ? 0.7 : 1;
@@ -961,6 +969,8 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
 
   /** 보드 전체가 화면에 꽉 차는 위치로 카메라를 놓는다 */
   function frameBoard() {
+    for (const item of [...tweens]) if (item.key === 'camera') item.finish(false);
+    held.clear();
     const portrait = camera.aspect < 1.05;
     const polar = topView ? 0.02 : portrait ? 0.42 : 0.57;
     const back = new THREE.Vector3(0, Math.cos(polar), Math.sin(polar));
@@ -1043,6 +1053,48 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     }, 'camera');
   }
 
+  // ── 드론 시점 (WASD) ──
+  const held = new Set();
+  const typing = (target) => Boolean(target.closest?.('input, textarea, select, [contenteditable]'));
+  function onKeyDown(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
+    if (!stage.clientWidth || document.querySelector('dialog[open]')) return;
+    if (DRONE_KEYS.has(event.code)) held.add(event.code);
+    else if (event.code === 'Digit0' || event.code === 'Home') resetView();
+    else return;
+    event.preventDefault();
+  }
+  const onKeyUp = (event) => held.delete(event.code);
+  const releaseKeys = () => held.clear();
+  const onFocus = (event) => typing(event.target) && held.clear();
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', releaseKeys);
+  document.addEventListener('focusin', onFocus);
+
+  /** 눌린 키만큼 카메라를 옮긴다. seconds는 지난 프레임부터 흐른 시간 */
+  function fly(seconds) {
+    const axis = (plus, minus) => Number(held.has(plus)) - Number(held.has(minus));
+    const offset = camera.position.clone().sub(controls.target);
+    const sphere = new THREE.Spherical().setFromVector3(offset);
+    // 보는 방향을 바닥에 눕힌 앞·오른쪽. 높이 날수록 빨리 움직인다
+    const forward = new THREE.Vector3(-Math.sin(sphere.theta), 0, -Math.cos(sphere.theta));
+    const right = new THREE.Vector3(-forward.z, 0, forward.x);
+    const move = forward.multiplyScalar(axis('KeyW', 'KeyS')).addScaledVector(right, axis('KeyD', 'KeyA'));
+    if (move.lengthSq()) controls.target.addScaledVector(move.normalize(), Math.max(4, sphere.radius * 0.6) * seconds);
+    sphere.theta += axis('KeyE', 'KeyQ') * 1.6 * seconds;
+    sphere.radius = THREE.MathUtils.clamp(
+      sphere.radius * Math.exp(axis('KeyF', 'KeyR') * 1.3 * seconds), controls.minDistance, controls.maxDistance);
+    camera.position.setFromSpherical(sphere).add(controls.target);
+  }
+
+  /** 판 전체가 보이는 처음 시점으로 */
+  function resetView() {
+    topView = false;
+    topButton.classList.remove('on');
+    frameBoard();
+  }
+
   /** 조작 패널의 아랫변을 안쪽 바닥의 앞 가장자리에 맞춘다. 가까운 줄의 칸을 가리지 않는다 */
   function anchorHud() {
     camera.updateMatrixWorld();
@@ -1063,22 +1115,30 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     cameraButton('↺', '왼쪽으로 돌리기', () => nudge({ turn: -QUARTER })),
     cameraButton('↻', '오른쪽으로 돌리기', () => nudge({ turn: QUARTER })),
     topButton,
-    cameraButton('⌂', '처음 시점으로', () => {
-      topView = false;
-      topButton.classList.remove('on');
-      frameBoard();
-    }));
+    cameraButton('⌂', '판 전체 보기 (0)', resetView));
   const tip = h('div', { class: 'stage-tip', hidden: true });
   stage.append(renderer.domElement, cameraButtons, tip);
   renderer.domElement.setAttribute('role', 'img');
-  renderer.domElement.setAttribute('aria-label', '3D 게임 보드. 끌어서 돌리고, 휠로 확대하고, 오른쪽 끌기로 옮깁니다. 키보드로 칸을 고르려면 2D 보기를 사용하세요.');
+  renderer.domElement.setAttribute('aria-label', '3D 게임 보드. WASD로 이동, Q·E로 회전, R·F로 확대·축소, 0으로 판 전체 보기. 끌어서 돌리고, 휠로 확대하고, 오른쪽 끌기로 옮깁니다. 키보드로 칸을 고르려면 2D 보기를 사용하세요.');
+
+  /** 지금 화질 설정과 화면 크기에 맞는 해상도로 그림판을 잡는다 */
+  function applyResolution() {
+    const { clientWidth: width, clientHeight: height } = stage;
+    if (!width || !height) return;
+    const wanted = QUALITY_RATIO[quality] ?? Math.max(1, autoRatio() - slowDrop);
+    const side = renderer.capabilities.maxTextureSize / Math.max(width, height);
+    pixelRatio = Math.min(wanted, side, Math.sqrt(MAX_PIXELS / (width * height)));
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(width, height, false);
+  }
 
   let lastSize = '';
   function resize() {
     const { clientWidth: width, clientHeight: height } = stage;
-    if (!width || !height || `${width}x${height}` === lastSize) return;
-    lastSize = `${width}x${height}`;
-    renderer.setSize(width, height, false);
+    const key = `${width}x${height}@${window.devicePixelRatio}`;
+    if (!width || !height || key === lastSize) return;
+    lastSize = key;
+    applyResolution();
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
     // 사용자가 잡은 시점은 화면 크기가 바뀌어도(사이드바 접기 등) 그대로 둔다
@@ -1086,6 +1146,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   }
   const resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(stage);
+  window.addEventListener('resize', resize); // 모니터를 옮겨 화면 배율만 바뀐 때
 
   /** 3D 좌표를 stage 안의 픽셀 좌표로 */
   function screenOf(position) {
@@ -1103,6 +1164,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   }
 
   function followBubbles(now) {
+    camera.updateMatrixWorld(); // 방금 옮긴 카메라 기준으로 재야 말풍선이 뒤처지지 않는다
     const placed = []; // 먼저 놓은 말풍선의 자리
     // 최근 것을 말 바로 위에 두고, 겹치는 이전 것은 위로 밀어 올린다
     for (const [playerId, bubble] of [...speaking].reverse()) {
@@ -1114,6 +1176,10 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
       const head = item.root.position.clone();
       head.y += 1.05;
       const { x, y } = screenOf(head);
+      // 말이 화면 밖이면 가장자리에 붙여 두지 않고 숨긴다
+      const outside = x < 0 || x > stage.clientWidth || y < 0 || y > stage.clientHeight;
+      bubble.el.style.visibility = outside ? 'hidden' : '';
+      if (outside) continue;
       const { offsetWidth: width, offsetHeight: height } = bubble.el;
       const half = width / 2;
       // 화면 밖으로 나가지 않게
@@ -1211,9 +1277,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     const now = performance.now();
     if (lastEmptyTap && now - lastEmptyTap.at < 350 && Math.hypot(event.clientX - lastEmptyTap.x, event.clientY - lastEmptyTap.y) < 40) {
       lastEmptyTap = null;
-      topView = false;
-      topButton.classList.remove('on');
-      frameBoard();
+      resetView();
     } else {
       lastEmptyTap = { x: event.clientX, y: event.clientY, at: now };
     }
@@ -1281,19 +1345,20 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     lastTick = now;
     if (!busy || gap > 250) return; // 멈췄다 다시 시작한 첫 프레임은 재지 않는다
     slowFrames = gap > 36 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
-    if (slowFrames < 40 || pixelRatio <= 1) return;
+    // 직접 고른 화질은 건드리지 않는다
+    if (slowFrames < 40 || quality !== 'auto' || pixelRatio <= 1) return;
     slowFrames = 0;
-    pixelRatio = Math.max(1, pixelRatio - 0.25);
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(stage.clientWidth, stage.clientHeight, false);
+    slowDrop += 0.25;
+    applyResolution();
   }
 
   renderer.setAnimationLoop(() => {
     const now = performance.now();
     if (!stage.clientWidth) return; // 대기실 등으로 가려져 있으면 그리지 않는다
-    const busy = tweens.size > 0 || interacting || moving;
+    const busy = tweens.size > 0 || interacting || moving || held.size > 0;
     // 가만히 있을 때는 프레임을 줄여 배터리와 열을 아낀다
     if (!busy && now - lastDraw < IDLE_FRAME_MS) return;
+    const seconds = Math.min(0.05, (now - lastDraw) / 1000);
     lastDraw = now;
     watchSpeed(now, busy);
     if (tweens.size) for (const item of [...tweens]) item.step(now);
@@ -1321,6 +1386,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
       arrow.position.y += 1.72 + (reducedMotion ? 0 : Math.sin(now / 240) * 0.09);
       arrow.rotation.y = now / 600;
     }
+    if (held.size) fly(seconds);
     moving = controls.update();
     followCamera();
     // 차례인 말은 테두리와 발밑 빛이 숨 쉬듯 커진다
@@ -1342,6 +1408,13 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     showDice,
     showSteps,
     rollDice,
+
+    setQuality(value) {
+      quality = value in QUALITY_RATIO ? value : 'auto';
+      slowDrop = 0;
+      slowFrames = 0;
+      applyResolution();
+    },
 
     reset() {
       showSteps(null);
@@ -1423,6 +1496,11 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     destroy() {
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseKeys);
+      document.removeEventListener('focusin', onFocus);
       controls.dispose();
       for (const item of [...tweens]) item.finish(false);
       for (const id of [...speaking.keys()]) silence(id);

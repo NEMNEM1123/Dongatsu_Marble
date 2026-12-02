@@ -96,18 +96,28 @@ export function createBoard(root, diceRoot, onTileClick, board) {
     },
 
     effect() {}, // 3D 보드에만 있는 연출
+    setQuality() {}, // 화질 설정도 3D 보드만
 
     /** 말 위에 말풍선. 말이 화면에 없으면(파산 등) 대화창에만 남는다 */
     speak(playerId, content, tone) {
       speaking.get(playerId)?.remove();
       const token = pieces.get(playerId);
       if (!token?.isConnected) return;
-      const rect = token.getBoundingClientRect();
       const el = h('div', { class: `bubble floating ${tone}` }, content);
       document.body.append(el);
       const half = (tone === 'sticker' ? 100 : 180) / 2;
-      el.style.left = `${Math.min(window.innerWidth - half - 4, Math.max(half + 4, rect.x + rect.width / 2))}px`;
-      el.style.top = `${Math.max(90, rect.y)}px`;
+      // 말이 움직이거나 화면 배치가 바뀌어도 머리 위를 따라간다
+      const follow = () => {
+        if (!el.isConnected) return;
+        el.style.visibility = token.isConnected ? '' : 'hidden';
+        if (token.isConnected) {
+          const rect = token.getBoundingClientRect();
+          el.style.left = `${Math.min(window.innerWidth - half - 4, Math.max(half + 4, rect.x + rect.width / 2))}px`;
+          el.style.top = `${Math.max(el.offsetHeight + 4, rect.y)}px`;
+        }
+        requestAnimationFrame(follow);
+      };
+      follow();
       speaking.set(playerId, el);
       setTimeout(() => el.remove(), tone === 'sticker' ? 2800 : 4000);
     },

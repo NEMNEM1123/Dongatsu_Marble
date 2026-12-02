@@ -337,7 +337,7 @@ dialog.wide { width: min(94vw, 640px); max-height: 92dvh; }
 
 /* ───────── 터치 기기 ───────── */
 button, .btn, select, summary, .tile, .swatch, .wear, .emote, .local-player { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-.view3d canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none; }
+.view3d canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none; }
 body.game { overscroll-behavior: none; }
 .game header { padding-top: env(safe-area-inset-top); height: calc(40px + env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
 .stage .center { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
