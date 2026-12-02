@@ -29,7 +29,11 @@ def clean():
 def build(name, maker, seed):
     kit.rng.seed(seed)
     maker()
-    return kit.finish(name)
+    obj = kit.finish(name)
+    # 말 부품(옷장)과 이모티콘은 따로 쓰이므로 칸·가게·장식 모델에만 굽는다
+    if not name.startswith('av_') and name not in EMOTE_MODELS:
+        kit.bake_ao(obj)
+    return obj
 
 
 def bounds(objects):
@@ -151,7 +155,7 @@ def export(filename, objects, names):
         use_selection=True, filepath=os.path.join(OUT, filename), export_format='GLB', export_apply=True,
         export_yup=True, export_texcoords=False, export_materials='EXPORT', export_vertex_color='MATERIAL',
         export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
-        export_draco_position_quantization=13, export_draco_normal_quantization=9,
+        export_draco_position_quantization=13, export_draco_normal_quantization=10,
         export_draco_color_quantization=10, export_animations=False, export_cameras=False, export_lights=False)
 
 

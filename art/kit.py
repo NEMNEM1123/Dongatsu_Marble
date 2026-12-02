@@ -6,6 +6,7 @@ import random
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector, noise
+from mathutils.bvhtree import BVHTree
 
 # 질감: (거칠기, 금속성)
 SURFACES = {
@@ -96,7 +97,7 @@ def finish(name):
 
 # ───────── 기본 도형 ─────────
 
-def box(size, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='matte', bevel=0.012, segments=2):
+def box(size, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='matte', bevel=0.012, segments=3):
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1)
     bmesh.ops.scale(bm, vec=size, verts=bm.verts)
@@ -106,7 +107,7 @@ def box(size, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='matte', bevel=0.012,
     return add(bm, color, surface, loc, rot, smooth=False)
 
 
-def cyl(radius, height, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='matte', top=None, segments=24, bevel=0.008):
+def cyl(radius, height, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='matte', top=None, segments=28, bevel=0.008):
     """바닥이 loc에 놓이는 원기둥/원뿔대"""
     bm = bmesh.new()
     bmesh.ops.create_cone(bm, cap_ends=True, segments=segments, radius1=radius,
@@ -138,7 +139,7 @@ def blob(radius, color, loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), surface='
     return add(bm, color, surface, loc, rot, scale, smooth)
 
 
-def lathe(profile, color, loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), surface='gloss', segments=40):
+def lathe(profile, color, loc=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), surface='gloss', segments=48):
     """(반지름, 높이) 점들을 z축으로 돌린다. 접시·그릇·병"""
     bm = bmesh.new()
     rings = []
@@ -231,3 +232,45 @@ def star(radius, thickness, color, loc=(0, 0, 0), rot=(0, 0, 0), surface='metal'
         r = radius if i % 2 == 0 else radius * 0.46
         pts.append((r * math.cos(a), r * math.sin(a)))
     return prism(pts, thickness, color, loc, rot, surface, bevel=thickness * 0.25)
+
+
+def bake_ao(obj, samples=20, strength=0.62, reach=0.2):
+    """정점 색에 주변광 차폐를 구워 넣는다. 모서리와 맞닿은 곳이 어두워져 입체감이 살고, 게임에서는 공짜다.
+    reach는 모델 크기에 대한 가림을 따지는 거리 비율"""
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    tree = BVHTree.FromBMesh(bm)
+    bm.free()
+    size = max(obj.dimensions)
+    if size <= 0:
+        return
+    distance = size * reach
+    # 반구에 고르게 퍼진 방향 (코사인 가중). 법선이 +z인 좌표계 기준
+    dirs = []
+    golden = math.pi * (3 - math.sqrt(5))
+    for i in range(samples):
+        r = math.sqrt((i + 0.5) / samples)
+        a = i * golden
+        dirs.append((r * math.cos(a), r * math.sin(a), math.sqrt(max(0.0, 1 - r * r))))
+    shade = []
+    for v in mesh.vertices:
+        n = v.normal
+        if n.length < 1e-6:
+            shade.append(1.0)
+            continue
+        t = n.orthogonal().normalized()
+        b = n.cross(t)
+        origin = v.co + n * (size * 0.004)
+        hit = 0.0
+        for x, y, z in dirs:
+            d = t * x + b * y + n * z
+            loc, _, _, dist = tree.ray_cast(origin, d, distance)
+            if loc is not None:
+                hit += 1 - dist / distance * 0.5  # 가까운 가림일수록 더 어둡게
+        shade.append(1 - strength * hit / samples)
+    attr = mesh.color_attributes['Col']
+    for loop in mesh.loops:
+        c = attr.data[loop.index].color
+        k = shade[loop.vertex_index]
+        attr.data[loop.index].color = (c[0] * k, c[1] * k, c[2] * k, c[3])
