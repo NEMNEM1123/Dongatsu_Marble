@@ -1,7 +1,11 @@
 // 칸·그룹·카드 정적 데이터
 
-export const BOARD_SIZE = 40;
+/** 고를 수 있는 보드 크기. 네 변의 길이가 같다 (칸 수 = 4 × 변 길이) */
+export const BOARD_SIZES = Object.freeze([32, 36, 40]);
+export const DEFAULT_BOARD_SIZE = 40;
+export const BOARD_SIZE = DEFAULT_BOARD_SIZE; // 기본 보드 (옛 저장 게임과 테스트용)
 export const SALARY = 20;
+// 기본 보드의 모서리 칸. 다른 크기는 boardOf(size)로 구한다
 export const ISLAND_TILE = 10;
 export const FESTIVAL_TILE = 20;
 export const BIKE_TILE = 30;
@@ -17,7 +21,7 @@ export const ACQUIRE_MULTIPLIER = 2;
 export const LEVEL_MULTIPLIER = [1, 5, 12, 25, 50];
 export const LEVEL_NAMES = ['땅', '1호점', '분점', '본점', '랜드마크'];
 /** 본점(MAX_LEVEL) 다음에 랜드마크를 올릴 수 있는 특수 지역. 각 줄의 마지막 메뉴 칸 */
-export const LANDMARK_TILES = Object.freeze([9, 19, 29, 39]);
+export const LANDMARK_TILES = Object.freeze([9, 19, 29, 39]); // 기본 보드
 export const LANDMARK_LEVEL = MAX_LEVEL + 1;
 /** 랜드마크 건설비 = 그룹 건설비 × 이 값 */
 export const LANDMARK_COST_MULTIPLIER = 3;
@@ -40,7 +44,7 @@ const factory = (name) => ({ type: 'factory', name, price: 20 });
 const util = (name) => ({ type: 'util', name, price: 15 });
 const card = () => ({ type: 'card', name: '황금 소스' });
 
-export const TILES = [
+const BASE = [
   { type: 'start', name: '출발' },
   prop('경양식 돈가스', 0, 6),
   card(),
@@ -81,17 +85,49 @@ export const TILES = [
   prop('금가루 돈가스', 7, 35),
   { type: 'tax', name: '위생 점검 벌금', amount: 15 },
   prop('전설의 돈가스', 7, 40),
-].map((tile, id) => Object.freeze({ id, ...tile }));
+];
+
+/** 크기별 칸 배치. 숫자는 기본(40칸) 보드의 칸 번호이고, 모서리 넷은 자동으로 넣는다.
+ *  마지막 칸은 항상 살 수 있는 땅(랜드마크 자리)이다. */
+const SIDES = {
+  40: [[1, 2, 3, 4, 5, 6, 7, 8, 9], [11, 12, 13, 14, 15, 16, 17, 18, 19], [21, 22, 23, 24, 25, 26, 27, 28, 29], [31, 32, 33, 34, 35, 36, 37, 38, 39]],
+  36: [[1, 2, 3, 5, 6, 7, 8, 9], [11, 12, 13, 15, 16, 17, 18, 19], [21, 22, 23, 25, 26, 27, 28, 29], [31, 32, 33, 35, 36, 37, 38, 39]],
+  32: [[1, 2, 3, 5, 6, 7, 9], [11, 12, 13, 15, 16, 17, 19], [21, 22, 23, 25, 26, 28, 29], [31, 32, 33, 35, 37, 38, 39]],
+};
+
+function buildBoard(size) {
+  const side = size / 4;
+  const keys = [0, ...SIDES[size][0], 10, ...SIDES[size][1], 20, ...SIDES[size][2], 30, ...SIDES[size][3]];
+  // key는 그림·모델·통계가 쓰는 기본 보드의 칸 번호
+  const tiles = keys.map((key, id) => Object.freeze({ id, key, ...BASE[key] }));
+  const corner = (n) => n * side;
+  const landmarks = Object.freeze([1, 2, 3, 4].map((n) => corner(n) - 1));
+  return Object.freeze({
+    size, side, tiles,
+    islandTile: corner(1), festivalTile: corner(2), bikeTile: corner(3),
+    landmarkTiles: landmarks,
+  });
+}
+
+const BOARDS = Object.fromEntries(BOARD_SIZES.map((size) => [size, buildBoard(size)]));
+
+/** 크기에 맞는 보드. 모르는 크기는 기본 보드 */
+export const boardOf = (size) => BOARDS[size] ?? BOARDS[DEFAULT_BOARD_SIZE];
+
+/** 저장된 게임·상태에서 그 판의 보드를 꺼낸다 (옛 저장본에는 크기가 없다) */
+export const boardOfGame = (game) => boardOf(game?.settings?.boardSize ?? DEFAULT_BOARD_SIZE);
+
+export const TILES = BOARDS[DEFAULT_BOARD_SIZE].tiles;
 
 export const CARDS = [
   { name: '단골 손님 팁', text: '+10만', effect: 'gain', amount: 10 },
   { name: '맛집 프로그램 출연', text: '+20만', effect: 'gain', amount: 20 },
   { name: '식자재 값 폭등', text: '10만을 축제 기금으로', effect: 'toPool', amount: 10 },
-  { name: '출발로 이동', text: '출발 칸으로 이동하고 월급을 받아요', effect: 'goto', to: 0 },
+  { name: '출발로 이동', text: '출발 칸으로 이동하고 월급을 받아요', effect: 'goto', to: 'start' },
   { name: '튀김기 고장', text: '튀김기 수리중으로 즉시 이동', effect: 'island' },
-  { name: '배달 호출', text: '배달 오토바이로 이동', effect: 'goto', to: BIKE_TILE },
+  { name: '배달 호출', text: '배달 오토바이로 이동', effect: 'goto', to: 'bike' },
   { name: '길 잃음', text: '뒤로 3칸', effect: 'back', amount: 3 },
-  { name: '축제 초대장', text: '돈가스 축제로 이동', effect: 'goto', to: FESTIVAL_TILE },
+  { name: '축제 초대장', text: '돈가스 축제로 이동', effect: 'goto', to: 'festival' },
   { name: '생일 축하', text: '모두에게 5만씩 받아요', effect: 'collect', amount: 5 },
   { name: '리뷰 이벤트', text: '모두에게 3만씩 지급해요', effect: 'payEach', amount: 3 },
   { name: '가게 리모델링', text: '가게 단계 1개당 3만 지급', effect: 'remodel', amount: 3 },
@@ -112,8 +148,12 @@ export const PLAYER_COLORS = [
   '#9c36b5', '#0c8599', '#e64980', '#495057',
 ];
 
-export const isLandmarkTile = (tileId) => LANDMARK_TILES.includes(tileId);
-export const maxLevelOf = (tileId) => (isLandmarkTile(tileId) ? LANDMARK_LEVEL : MAX_LEVEL);
+export const isLandmarkTile = (tileId, size = DEFAULT_BOARD_SIZE) => boardOf(size).landmarkTiles.includes(tileId);
+export const maxLevelOf = (tileId, size = DEFAULT_BOARD_SIZE) => (isLandmarkTile(tileId, size) ? LANDMARK_LEVEL : MAX_LEVEL);
+
+/** 카드의 이동 목적지 이름 → 이 보드의 칸 번호 */
+export const destinationOf = (board, to) =>
+  ({ start: 0, bike: board.bikeTile, festival: board.festivalTile })[to] ?? to;
 
 /** 메뉴 땅을 level 단계로 올리는 그 한 단계의 건설비 */
 export const levelCost = (tile, level) =>
@@ -141,12 +181,16 @@ export const SETTING_LIMITS = {
   maxRounds: { min: 5, max: 100, def: 30 },
 };
 
+export const BOARD_LABELS = { 32: '32칸 (빠르게)', 36: '36칸', 40: '40칸 (기본)' };
+
 export function normalizeSettings(input = {}) {
   const out = {};
   for (const [key, { min, max, def }] of Object.entries(SETTING_LIMITS)) {
     const n = Math.round(Number(input?.[key] ?? def));
     out[key] = Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : def;
   }
+  const size = Number(input?.boardSize);
+  out.boardSize = BOARD_SIZES.includes(size) ? size : DEFAULT_BOARD_SIZE;
   out.monopolyWin = input?.monopolyWin === true;
   out.manualSell = input?.manualSell === true;
   return out;

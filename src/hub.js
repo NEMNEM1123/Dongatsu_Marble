@@ -5,7 +5,7 @@ import {
   AUTH, FEEDBACK, ADMIN, nicknameProblem, passwordProblem, cleanText, randomHex, sha256Hex, hashPassword, safeEqual, dayOf,
 } from './accounts.js';
 import { InsightStore } from './insight-store.js';
-import { TILES, CARDS, SETTING_LIMITS } from './game/tiles.js';
+import { BOARD_SIZES, CARDS, SETTING_LIMITS } from './game/tiles.js';
 import { CLIENT_VERSION } from './game/version.js';
 
 const ok = (value = null) => ({ ok: true, value });
@@ -527,7 +527,7 @@ export class Board extends DurableObject {
         {
           title: '게임 설정',
           rows: [
-            ['보드', `${TILES.length}칸 · 황금 소스 ${CARDS.length}장`],
+            ['보드', `${BOARD_SIZES.join('/')}칸 · 황금 소스 ${CARDS.length}장`],
             ...Object.entries(SETTING_LIMITS).map(([key, v]) => [
               { maxPlayers: '최대 인원', startMoney: '시작 자금', maxRounds: '라운드 제한' }[key],
               `${v.min}~${v.max} (기본 ${v.def})`,

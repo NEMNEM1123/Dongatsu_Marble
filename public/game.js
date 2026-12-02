@@ -1,14 +1,14 @@
 // 게임 화면. 서버(또는 로컬)가 준 상태를 그리고, 누른 행동만 보낸다
 import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.js';
-import { createBoard, tileImage, sleep } from './board.js';
+import { createBoard, tileImage, landmarkImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
 import { createChat, bubbleContent } from './chat.js';
 import { createSidebar } from './sidebar.js';
 import { createWardrobe } from './wardrobe.js';
 import {
-  TILES, GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, BIKE_TILE,
+  GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, boardOfGame,
   LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, ACQUIRE_MULTIPLIER, isOwnable,
-  LANDMARK_LEVEL, isLandmarkTile, maxLevelOf, levelCost,
+  LANDMARK_LEVEL, maxLevelOf, levelCost,
 } from './shared/tiles.js';
 import { rentFor, totalAssets, saleOf, liquidationValue, acquirePrice, isProtected } from './shared/rules.js';
 import { cardEventText, targetSummary } from './card-text.js';
@@ -17,7 +17,6 @@ const params = new URLSearchParams(location.search);
 const isLocal = params.has('local');
 const roomCode = (params.get('room') ?? '').toUpperCase();
 
-const board = await openBoard();
 const sidebar = createSidebar();
 const chat = createChat({
   local: isLocal,
@@ -38,41 +37,61 @@ let queue = Promise.resolve();
 
 // ───────── 보드 ─────────
 
+// 보드는 판의 칸 수(32·36·40)에 맞춰 만들므로 첫 게임 상태가 온 뒤에 띄우고,
+// 다른 크기의 판이 시작되면 다시 만든다. 나머지 코드는 이 board만 부른다.
+let current = null;
+let currentSize = null;
+let use3d = store.get('dm:view', '3d') === '3d';
+const board = new Proxy({}, { get: (_, name) => (...args) => current?.[name](...args) });
+const tilesOf = (game) => boardOfGame(game).tiles;
+
+const toggle = $('#view-toggle');
+toggle.textContent = use3d ? '2D 보기' : '3D 보기';
+toggle.addEventListener('click', () => {
+  store.set('dm:view', use3d ? '2d' : '3d');
+  location.reload(); // 게임은 저장돼 있거나 서버에 있어서 이어진다
+});
+
+/** game에 맞는 보드를 준비한다. 새로 만들었으면 true */
+async function ensureBoard(game) {
+  const size = boardOfGame(game).size;
+  if (current && currentSize === size) return false;
+  current?.destroy?.();
+  current = null;
+  current = await openBoard(boardOfGame(game));
+  currentSize = size;
+  return true;
+}
+
 /** 3D 보드를 띄운다. 2D를 골랐거나 WebGL이 안 되면 평면 보드 */
-async function openBoard() {
-  const wanted = store.get('dm:view', '3d');
-  const toggle = $('#view-toggle');
-  toggle.textContent = wanted === '3d' ? '2D 보기' : '3D 보기';
-  toggle.addEventListener('click', () => {
-    store.set('dm:view', wanted === '3d' ? '2d' : '3d');
-    location.reload(); // 게임은 저장돼 있거나 서버에 있어서 이어진다
-  });
+async function openBoard(def) {
   const click = (id) => onTileClick(id);
-  if (wanted === '3d') {
+  const center = $('#center');
+  if (use3d) {
     const stage = $('#stage');
-    const center = $('#center');
     document.body.classList.add('view-3d');
     stage.hidden = false;
     stage.append(center); // 넓은 화면에서는 보드 위에 뜨고, 좁은 화면에서는 아래에 붙는다
     $('#flat').hidden = true;
+    $('#waiting').hidden = true;
     $('#play').hidden = false; // 크기를 알아야 카메라를 맞출 수 있다
     try {
       const { createBoard3D } = await import('./board3d.js');
-      const created = await createBoard3D($('#view'), $('#dice'), click);
-      $('#loading').remove();
-      $('#play').hidden = true;
+      const created = await createBoard3D($('#view'), $('#dice'), click, def);
+      $('#loading')?.remove();
       return created;
     } catch (error) {
       console.error(error);
       toast('3D 보드를 불러오지 못해 2D로 보여 드려요.');
+      use3d = false;
       document.body.classList.remove('view-3d');
       $('#board').append(center);
       stage.remove();
+      toggle.textContent = '3D 보기';
       $('#flat').hidden = false;
-      $('#play').hidden = true;
     }
   }
-  return createBoard($('#board'), $('#dice'), click);
+  return createBoard($('#board'), $('#dice'), click, def);
 }
 
 // ───────── 연결 ─────────
@@ -203,8 +222,9 @@ async function present(next) {
   $('#waiting').hidden = true;
   $('#play').hidden = false;
 
-  const fresh = shownSeq !== null && game.seq > shownSeq;
-  if (shownSeq === null || game.seq < shownSeq) board.reset();
+  const rebuilt = await ensureBoard(game); // 칸 수가 다른 판이면 보드를 새로 만든다
+  const fresh = !rebuilt && shownSeq !== null && game.seq > shownSeq;
+  if (rebuilt || shownSeq === null || game.seq < shownSeq) board.reset();
   if (fresh && !document.hidden) {
     bikeTarget = null;
     await animate(next);
@@ -236,10 +256,11 @@ async function animate(next) {
       board.effect(event.tile, `-${won(event.amount)}`, 'bad');
       await sleep(900);
     } else if (event.k === 'build' && game.level[event.tile] === LANDMARK_LEVEL) {
-      const name = TILES[event.tile].name;
+      const landmark = tilesOf(game)[event.tile];
+      const name = landmark.name;
       $('#message').replaceChildren(
         h('div', { class: 'gold-card' },
-          h('img', { src: `/assets/img/landmark${event.tile}.webp`, alt: '' }),
+          h('img', { src: landmarkImage(landmark), alt: '' }),
           h('small', {}, `${game.players[event.p].name}의 ${name}`), h('b', {}, '랜드마크 완공!')));
       board.effect(event.tile, '랜드마크 완공!', 'good');
       await sleep(2000);
@@ -247,7 +268,7 @@ async function animate(next) {
       board.effect(event.tile, event.k === 'buy' ? '구매!' : `${LEVEL_NAMES[game.level[event.tile]]} 오픈!`, 'good');
       await sleep(500);
     } else if (event.k === 'acquire') {
-      $('#message').textContent = `${game.players[event.p].name}님이 ${game.players[event.from].name}의 ${TILES[event.tile].name}을(를) 매수! ${won(event.amount)}`;
+      $('#message').textContent = `${game.players[event.p].name}님이 ${game.players[event.from].name}의 ${tilesOf(game)[event.tile].name}을(를) 매수! ${won(event.amount)}`;
       board.effect(event.tile, '매수!', 'good');
       await sleep(1100);
     } else if (['transfer', 'upgrade', 'downgrade'].includes(event.k)) {
@@ -274,11 +295,11 @@ function render() {
   let pickable;
   if (mine && game.phase === 'bike' && game.players[view.you].money >= BIKE_FEE) {
     const here = game.players[view.you].pos;
-    pickable = new Set(TILES.map((t) => t.id).filter((id) => id !== here && id !== BIKE_TILE));
+    pickable = new Set(tilesOf(game).map((t) => t.id).filter((id) => id !== here && id !== boardOfGame(game).bikeTile));
   } else {
     bikeTarget = null;
     if (mine && game.phase === 'debt') {
-      pickable = new Set(TILES.map((t) => t.id).filter((id) => game.owner[id] === view.you));
+      pickable = new Set(tilesOf(game).map((t) => t.id).filter((id) => game.owner[id] === view.you));
     }
   }
   board.render(game, { pickable, picked: bikeTarget ?? (game.phase === 'action' ? game.action.tile : null) });
@@ -342,7 +363,7 @@ function renderCenter() {
       const affordable = me.money >= BIKE_FEE;
       parts.push(h('span', {}, affordable ? `🛵 갈 칸을 보드에서 고르세요 (배달비 ${won(BIKE_FEE)})` : '배달비가 모자라요.'));
       add(
-        bikeTarget !== null && actionButton(`${TILES[bikeTarget].name}(으)로 배달`, { type: 'BIKE', to: bikeTarget }, { primary: true }),
+        bikeTarget !== null && actionButton(`${tilesOf(game)[bikeTarget].name}(으)로 배달`, { type: 'BIKE', to: bikeTarget }, { primary: true }),
         actionButton('그냥 주사위', { type: 'ROLL' }));
       break;
     }
@@ -363,9 +384,9 @@ function renderCenter() {
         break;
       }
       const { kind, tile, cost, max = 1, owner } = game.action;
-      const info = TILES[tile];
+      const info = tilesOf(game)[tile];
       const landmarkNext = kind === 'build' && game.level[tile] + 1 === LANDMARK_LEVEL;
-      parts.push(h('img', { class: 'offer', src: landmarkNext ? `/assets/img/landmark${tile}.webp` : tileImage(info), alt: '' }));
+      parts.push(h('img', { class: 'offer', src: landmarkNext ? landmarkImage(info) : tileImage(info), alt: '' }));
       if (kind === 'buy') {
         parts.push(h('span', {}, `${info.name} · ${won(cost)}`));
         add(actionButton(`구매 (${won(cost)})`, { type: 'BUY' }, { primary: true }));
@@ -392,7 +413,7 @@ function renderCenter() {
       const due = game.debt.payments.reduce((sum, p) => sum + p.amount, 0);
       parts.push(h('span', {}, `낼 돈 ${won(due)} · 가진 돈 ${won(me.money)} · 팔 수 있는 돈 ${won(liquidationValue(game, view.you))}`));
       add(
-        h('div', { class: 'sell-list' }, TILES.filter((t) => game.owner[t.id] === view.you).map((t) => {
+        h('div', { class: 'sell-list' }, tilesOf(game).filter((t) => game.owner[t.id] === view.you).map((t) => {
           const { what, value } = saleOf(game, t.id);
           const label = what === 'land' ? '땅' : isProtected(game, t.id) ? '랜드마크' : '가게 1단계';
           return actionButton(`${t.name} ${label} +${won(value)}`, { type: 'SELL', tile: t.id });
@@ -473,7 +494,7 @@ function onTileClick(id) {
   const game = view?.game;
   if (!game) return;
   if (isMyTurn() && game.phase === 'bike' && game.players[view.you].money >= BIKE_FEE
-    && id !== game.players[view.you].pos && id !== BIKE_TILE) {
+    && id !== game.players[view.you].pos && id !== boardOfGame(game).bikeTile) {
     bikeTarget = id;
     render();
     return;
@@ -483,7 +504,9 @@ function onTileClick(id) {
 
 function showTile(id) {
   const { game } = view;
-  const tile = TILES[id];
+  const board = boardOfGame(game);
+  const tile = board.tiles[id];
+  const isLandmark = board.landmarkTiles.includes(id);
   const rows = [];
   const row = (label, value) => rows.push(h('tr', {}, h('th', {}, label), h('td', {}, value)));
   if (tile.type === 'prop') {
@@ -492,8 +515,8 @@ function showTile(id) {
     row('그룹', group.name);
     row('땅값', won(tile.price));
     row('건설비 (1단계)', won(group.buildCost));
-    if (isLandmarkTile(id)) row('랜드마크 건설비', won(levelCost(tile, LANDMARK_LEVEL)));
-    LEVEL_NAMES.slice(0, maxLevelOf(id) + 1).forEach((name, i) => row(`통행료 · ${name}`, won(base * LEVEL_MULTIPLIER[i])));
+    if (isLandmark) row('랜드마크 건설비', won(levelCost(tile, LANDMARK_LEVEL)));
+    LEVEL_NAMES.slice(0, maxLevelOf(id, board.size) + 1).forEach((name, i) => row(`통행료 · ${name}`, won(base * LEVEL_MULTIPLIER[i])));
     row('그룹 독점', '땅 통행료 2배');
   } else if (tile.type === 'factory') {
     row('땅값', won(tile.price));
@@ -520,10 +543,10 @@ function showTile(id) {
   }
   const built = game.level[id] === LANDMARK_LEVEL;
   showDialog(h('div', {},
-    h('img', { class: 'portrait', src: built ? `/assets/img/landmark${id}.webp` : tileImage(tile), alt: `${tile.name} 3D 이미지` }),
-    h('h2', {}, isLandmarkTile(id) ? `★ ${tile.name}` : tile.name),
-    isLandmarkTile(id) ? h('div', { class: 'landmark-info' },
-      built ? null : h('img', { src: `/assets/img/landmark${id}.webp`, alt: '완공하면 이 모습' }),
+    h('img', { class: 'portrait', src: built ? landmarkImage(tile) : tileImage(tile), alt: `${tile.name} 3D 이미지` }),
+    h('h2', {}, isLandmark ? `★ ${tile.name}` : tile.name),
+    isLandmark ? h('div', { class: 'landmark-info' },
+      built ? null : h('img', { src: landmarkImage(tile), alt: '완공하면 이 모습' }),
       h('p', {}, h('b', {}, '특수 지역'), ' · 본점인 상태로 다시 오면 랜드마크를 지을 수 있어요. ',
         '랜드마크는 남이 사거나, 황금 소스로 빼앗거나 낮출 수 없어요.')) : null,
     descriptions[tile.type] ? h('p', {}, descriptions[tile.type]) : null,
@@ -574,7 +597,7 @@ function renderWaiting() {
   const form = isHost ? settingsForm(SETTING_LIMITS, settings) : null;
   form?.el.addEventListener('change', () => session.send({ type: 'SETTINGS', settings: form.read() }));
 
-  const summary = `최대 ${settings.maxPlayers}명 · 시작 ${won(settings.startMoney)} · ${settings.maxRounds}라운드`
+  const summary = `최대 ${settings.maxPlayers}명 · 시작 ${won(settings.startMoney)} · ${settings.maxRounds}라운드 · ${settings.boardSize ?? 40}칸`
     + `${settings.monopolyWin ? ' · 독점 승리' : ''}${settings.manualSell ? ' · 직접 매각' : ''}`;
 
   root.replaceChildren(

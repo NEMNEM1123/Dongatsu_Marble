@@ -1,4 +1,5 @@
 // 작은 DOM 도우미. 문자열은 항상 텍스트로 넣는다 (닉네임에 HTML이 들어와도 안전)
+import { BOARD_SIZES, BOARD_LABELS, DEFAULT_BOARD_SIZE } from './shared/tiles.js';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -70,17 +71,22 @@ export function settingsForm(limits, values = {}) {
   const number = (key, label, step) =>
     h('label', { class: 'field' }, h('span', {}, label),
       h('input', { type: 'number', name: key, min: limits[key].min, max: limits[key].max, step, value: values[key] ?? limits[key].def }));
+  const select = (key, label, options, labels, fallback) =>
+    h('label', { class: 'field' }, h('span', {}, label),
+      h('select', { name: key }, options.map((size) =>
+        h('option', { value: size, selected: size === (values[key] ?? fallback) }, labels[size] ?? String(size)))));
   const check = (key, label) =>
     h('label', { class: 'check' }, h('input', { type: 'checkbox', name: key, checked: Boolean(values[key]) }), h('span', {}, label));
   const el = h('div', { class: 'settings' },
     h('div', { class: 'fields' },
       number('maxPlayers', '최대 인원', 1),
       number('startMoney', '시작 자금(만)', 50),
-      number('maxRounds', '라운드 제한', 5)),
+      number('maxRounds', '라운드 제한', 5),
+      select('boardSize', '보드 크기', BOARD_SIZES, BOARD_LABELS, DEFAULT_BOARD_SIZE)),
     check('monopolyWin', '독점 승리 (그룹 3개 또는 한 변 전부)'),
     check('manualSell', '돈이 모자라면 팔 땅 직접 고르기'));
   const read = () =>
-    Object.fromEntries([...el.querySelectorAll('input')].map((i) => [i.name, i.type === 'checkbox' ? i.checked : Number(i.value)]));
+    Object.fromEntries([...el.querySelectorAll('input, select')].map((i) => [i.name, i.type === 'checkbox' ? i.checked : Number(i.value)]));
   return { el, read };
 }
 

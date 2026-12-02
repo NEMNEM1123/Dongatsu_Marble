@@ -1,41 +1,46 @@
-// 11×11 격자 보드 렌더링과 말 애니메이션
+// 격자 보드 렌더링과 말 애니메이션 (칸 수에 따라 9×9 · 10×10 · 11×11)
 import { h, won } from './dom.js';
 import { tilesAhead } from './tiles-ahead.js';
-import { TILES, GROUPS, BOARD_SIZE, LEVEL_NAMES, LANDMARK_LEVEL, isLandmarkTile, isOwnable } from './shared/tiles.js';
+import { GROUPS, LEVEL_NAMES, LANDMARK_LEVEL, isOwnable } from './shared/tiles.js';
 
 const DIE_FACES = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
 /** 칸의 렌더 이미지. 황금 소스 칸은 모두 같은 그림 */
-export const tileImage = (tile) => `/assets/img/${tile.type === 'card' ? 'card' : `tile${tile.id}`}.webp`;
+export const tileImage = (tile) => `/assets/img/${tile.type === 'card' ? 'card' : `tile${tile.key}`}.webp`;
+/** 랜드마크 그림. 칸 번호는 보드 크기와 상관없이 기본 보드의 번호(key)를 쓴다 */
+export const landmarkImage = (tile) => `/assets/img/landmark${tile.key}.webp`;
 const STEP_MS = 120;
 
-/** 0번이 오른쪽 아래, 반시계 방향. [행, 열] (1부터) */
-export function gridPosition(i) {
-  if (i < 10) return [11 - i, 11];
-  if (i < 20) return [1, 11 - (i - 10)];
-  if (i < 30) return [1 + (i - 20), 1];
-  return [11, 1 + (i - 30)];
+/** 0번이 오른쪽 아래, 반시계 방향. [행, 열] (1부터). side는 한 변의 칸 수 */
+export function gridPosition(i, side) {
+  const last = side + 1;
+  if (i < side) return [last - i, last];
+  if (i < side * 2) return [1, last - (i - side)];
+  if (i < side * 3) return [1 + (i - side * 2), 1];
+  return [last, 1 + (i - side * 3)];
 }
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function createBoard(root, diceRoot, onTileClick) {
-  const cells = TILES.map((tile) => {
-    const [row, column] = gridPosition(tile.id);
+export function createBoard(root, diceRoot, onTileClick, board) {
+  const { side, size, tiles, landmarkTiles } = board;
+  root.style.setProperty('--mid', String(side - 1));
+  const cells = tiles.map((tile) => {
+    const [row, column] = gridPosition(tile.id, side);
     const group = tile.type === 'prop' ? GROUPS[tile.group] : null;
     const stores = h('span', { class: 'stores' });
     const price = h('span', { class: 'price' });
     const tokens = h('span', { class: 'tokens' });
-    const art = h('img', { class: 'art', src: tileImage(tile), alt: '', draggable: false });
+    const art = h('img', { class: 'art', src: tileImage(tile), alt: '', draggable: false, decoding: 'async' });
     const el = h('button', {
       type: 'button',
-      class: `tile type-${tile.type}${tile.id % 10 === 0 ? ' corner' : ''}${isLandmarkTile(tile.id) ? ' special' : ''}`,
+      class: `tile type-${tile.type}${tile.id % side === 0 ? ' corner' : ''}${landmarkTiles.includes(tile.id) ? ' special' : ''}`,
       style: { 'grid-row': String(row), 'grid-column': String(column), '--group': group?.color ?? 'transparent' },
       onclick: () => onTileClick(tile.id),
     },
     h('span', { class: 'band' }),
     art,
-    h('span', { class: 'name' }, isLandmarkTile(tile.id) ? `★ ${tile.name}` : tile.name),
+    h('span', { class: 'name' }, landmarkTiles.includes(tile.id) ? `★ ${tile.name}` : tile.name),
     price, stores, tokens);
     root.append(el);
     return { el, art, stores, price, tokens };
@@ -62,7 +67,7 @@ export function createBoard(root, diceRoot, onTileClick) {
   function showSteps(player) {
     for (const cell of cells) cell.el.querySelector('.step')?.remove();
     if (!player) return;
-    for (const { steps, tile, reachable } of tilesAhead(player.pos)) {
+    for (const { steps, tile, reachable } of tilesAhead(player.pos, size)) {
       cells[tile].el.append(h('span', {
         class: `step${reachable ? '' : ' faded'}`,
         style: { '--c': player.color },
@@ -113,7 +118,7 @@ export function createBoard(root, diceRoot, onTileClick) {
     },
 
     render(game, { pickable, picked } = {}) {
-      for (const tile of TILES) {
+      for (const tile of tiles) {
         const cell = cells[tile.id];
         const owner = game.owner[tile.id];
         const ownerColor = owner >= 0 ? game.players[owner].color : null;
@@ -123,7 +128,7 @@ export function createBoard(root, diceRoot, onTileClick) {
         cell.el.classList.toggle('picked', picked === tile.id);
         const level = game.level[tile.id];
         cell.stores.textContent = level ? LEVEL_NAMES[level] : '';
-        const picture = level === LANDMARK_LEVEL ? `/assets/img/landmark${tile.id}.webp` : tileImage(tile);
+        const picture = level === LANDMARK_LEVEL ? landmarkImage(tile) : tileImage(tile);
         if (cell.art.getAttribute('src') !== picture) cell.art.setAttribute('src', picture);
         let label = '';
         if (isOwnable(tile) && owner < 0) label = won(tile.price);
@@ -150,12 +155,20 @@ export function createBoard(root, diceRoot, onTileClick) {
       const direction = style === 'back' ? -1 : 1;
       let at = from;
       while (at !== to) {
-        at = (at + direction + BOARD_SIZE) % BOARD_SIZE;
+        at = (at + direction + size) % size;
         place(player, at);
         await sleep(STEP_MS);
       }
     },
 
     place,
+
+    /** 다른 크기의 보드로 바꿀 때 칸과 말을 치운다 */
+    destroy() {
+      for (const el of pieces.values()) el.remove();
+      for (const el of speaking.values()) el.remove();
+      for (const cell of cells) cell.el.remove();
+      root.style.removeProperty('--mid');
+    },
   };
 }

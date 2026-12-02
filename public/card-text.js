@@ -1,5 +1,5 @@
 // 땅을 건드리는 황금 소스 카드의 화면 문구
-import { TILES, LEVEL_NAMES } from './shared/tiles.js';
+import { boardOfGame, LEVEL_NAMES } from './shared/tiles.js';
 import { exposedTiles, exposedShops } from './shared/rules.js';
 
 /** 상대를 고를 때 버튼에 붙이는 요약. 카드가 건드릴 수 있는 것(랜드마크 제외)만 센다 */
@@ -10,7 +10,7 @@ export function targetSummary(game, player, effect) {
 
 /** transfer·upgrade·downgrade 사건 → 안내 문구, 칸 위에 띄울 글자 */
 export function cardEventText(game, event) {
-  const tile = TILES[event.tile].name;
+  const tile = boardOfGame(game).tiles[event.tile].name;
   const name = game.players[event.p].name;
   if (event.k === 'transfer') {
     return { message: `${tile}: ${game.players[event.from].name} → ${name}`, popup: `${name} 차지!`, tone: 'good' };

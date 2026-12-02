@@ -4,7 +4,9 @@ import {
   createGame, applyAction, publicState, timeoutAction, resign, rentFor, totalAssets,
   autoLiquidate, checkMonopolyWin, acquirePrice, saleOf, liquidationValue, RuleError,
 } from '../src/game/rules.js';
-import { TILES, GROUPS, CARDS, LANDMARK_TILES, isOwnable, maxLevelOf } from '../src/game/tiles.js';
+import {
+  TILES, GROUPS, CARDS, LANDMARK_TILES, BOARD_SIZES, isOwnable, maxLevelOf, boardOf, normalizeSettings,
+} from '../src/game/tiles.js';
 import { rollDie } from '../src/game/rng.js';
 import {
   LOOK_PARTS, LOOK_COLORS, DEFAULT_LOOK, PRESET_LOOKS, normalizeLook, randomLook, lookModels,
@@ -52,6 +54,66 @@ describe('데이터', () => {
     expect(TILES.filter((t) => t.type === 'card').map((t) => t.id)).toEqual([2, 7, 17, 22, 33, 36]);
     expect(CARDS).toHaveLength(18);
     expect(GROUPS).toHaveLength(8);
+  });
+});
+
+describe('보드 크기', () => {
+  it('32·36·40칸 중에서만 고르고 모르는 값은 40칸이 된다', () => {
+    expect(BOARD_SIZES).toEqual([32, 36, 40]);
+    for (const size of BOARD_SIZES) expect(normalizeSettings({ boardSize: size }).boardSize).toBe(size);
+    for (const bad of [undefined, 0, 30, '33', null, 'x', 41]) expect(normalizeSettings({ boardSize: bad }).boardSize).toBe(40);
+  });
+
+  for (const size of BOARD_SIZES) {
+    it(`${size}칸: 모서리·랜드마크·그룹이 맞게 놓인다`, () => {
+      const board = boardOf(size);
+      const { side, tiles } = board;
+      expect(tiles).toHaveLength(size);
+      expect(side * 4).toBe(size);
+      tiles.forEach((t, i) => expect(t.id).toBe(i));
+      expect(tiles[0].type).toBe('start');
+      expect(tiles[board.islandTile].type).toBe('island');
+      expect(tiles[board.festivalTile].type).toBe('festival');
+      expect(tiles[board.bikeTile].type).toBe('bike');
+      expect(tiles.filter((t) => t.id % side === 0).map((t) => t.type)).toEqual(['start', 'island', 'festival', 'bike']);
+      board.landmarkTiles.forEach((id, n) => {
+        expect(tiles[id].type).toBe('prop');
+        expect(id).toBe((n + 1) * side - 1);
+        expect(maxLevelOf(id, size)).toBe(4);
+      });
+      // 모든 그룹에 땅이 둘 이상, 이름은 겹치지 않고 key는 기본 보드의 같은 칸을 가리킨다
+      GROUPS.forEach((_, g) => expect(tiles.filter((t) => t.group === g).length).toBeGreaterThanOrEqual(2));
+      expect(new Set(tiles.filter((t) => t.type !== 'card').map((t) => t.name)).size).toBe(tiles.filter((t) => t.type !== 'card').length);
+      for (const t of tiles) expect(TILES[t.key].name).toBe(t.name);
+      expect(tiles.filter((t) => t.type === 'util')).toHaveLength(2);
+      expect(tiles.filter((t) => t.type === 'card').length).toBeGreaterThanOrEqual(5);
+    });
+
+    it(`${size}칸: 한 바퀴를 돌면 월급을 받고 카드 목적지가 이 보드의 칸이다`, () => {
+      const board = boardOf(size);
+      let s = game(2, { boardSize: size });
+      expect(s.owner).toHaveLength(size);
+      s.players[0].pos = size - 2;
+      s = act(rig(s, 1, 2), 'ROLL');
+      expect(s.players[0].pos).toBe(1);
+      expect(s.players[0].money).toBeGreaterThanOrEqual(200 + 20 - 40);
+      const drawOn = (name) => {
+        const t = game(2, { boardSize: size });
+        const cardTile = board.tiles.find((x) => x.type === 'card').id;
+        t.players[0].pos = cardTile - 3;
+        t.deck = [cardIndex(name)];
+        return act(rig(t, 1, 2), 'ROLL');
+      };
+      expect(drawOn('배달 호출').players[0].pos).toBe(board.bikeTile);
+      expect(drawOn('축제 초대장').players[0].pos).toBe(board.festivalTile);
+    });
+  }
+
+  it('설정에 크기가 없는 옛 저장 게임은 40칸으로 이어진다', () => {
+    const old = game(2);
+    delete old.settings.boardSize;
+    const next = act(rig(old, 3, 4), 'ROLL');
+    expect(next.players[0].pos).toBe(7);
   });
 });
 
@@ -778,9 +840,10 @@ describe('무작위 대전', () => {
       const count = 2 + (seed % 7);
       let s = createGame(
         names.slice(0, count).map((name) => ({ name, color: '#000' })),
-        { maxRounds: 5 + (seed % 60), manualSell: seed % 2 === 0, monopolyWin: seed % 3 === 0 },
+        { maxRounds: 5 + (seed % 60), manualSell: seed % 2 === 0, monopolyWin: seed % 3 === 0, boardSize: BOARD_SIZES[seed % 3] },
         seed,
       );
+      const size = s.owner.length;
       for (let step = 0; step < 6000 && s.phase !== 'gameover'; step++) {
         let action = timeoutAction(s);
         if (s.phase === 'action' && chance(4) > 0) {
@@ -788,7 +851,7 @@ describe('무작위 대전', () => {
           if (s.action.kind === 'target') action.target = s.action.targets[chance(s.action.targets.length)];
           if (s.action.kind === 'build') action.levels = 1 + chance(s.action.max);
         }
-        if (s.phase === 'bike' && s.players[s.turn].money >= 5 && chance(2)) action = { type: 'BIKE', to: chance(30) };
+        if (s.phase === 'bike' && s.players[s.turn].money >= 5 && chance(2)) action = { type: 'BIKE', to: chance(size - 10) };
         if (s.phase === 'debt' && chance(2)) action = { type: 'SELL', tile: s.owner.indexOf(s.turn) };
         if (s.phase === 'island' && s.players[s.turn].money >= 20 && chance(3) === 0) action = { type: 'PAY_ISLAND' };
         s = applyAction(s, action);
@@ -800,7 +863,7 @@ describe('무작위 대전', () => {
           if (o >= 0) expect(s.players[o].bankrupt).toBe(false);
           else expect(s.level[i]).toBe(0);
           // 매 단계 40칸을 보므로 어긋났을 때만 expect를 부른다
-          if (s.level[i] > maxLevelOf(i)) expect.fail(`${i}번 칸 단계 ${s.level[i]}`);
+          if (s.level[i] > maxLevelOf(i, size)) expect.fail(`${i}번 칸 단계 ${s.level[i]}`);
         });
         if (s.phase !== 'gameover') expect(s.players[s.turn].bankrupt).toBe(false);
       }

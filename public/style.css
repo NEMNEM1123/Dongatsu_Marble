@@ -61,7 +61,7 @@ input:not([type=checkbox]) { font: inherit; font-size: 16px; width: 100%; paddin
 #status { margin-left: auto; font-size: 13px; }
 header .btn.ghost { background: rgba(255, 255, 255, .15); color: var(--cream); }
 
-.board { display: grid; grid-template-columns: 1.35fr repeat(9, 1fr) 1.35fr; grid-template-rows: 1.35fr repeat(9, 1fr) 1.35fr; width: 100%; aspect-ratio: 1; gap: .25cqw; padding: .25cqw; background: var(--crust); border-radius: 1.2cqw; }
+.board { --mid: 9; display: grid; grid-template-columns: 1.35fr repeat(var(--mid), 1fr) 1.35fr; grid-template-rows: 1.35fr repeat(var(--mid), 1fr) 1.35fr; width: 100%; aspect-ratio: 1; gap: .25cqw; padding: .25cqw; background: var(--crust); border-radius: 1.2cqw; }
 
 .tile { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 0; overflow: hidden; padding: 0 0 .2cqw; border: 0; border-radius: .5cqw; background: #fffdf7; color: var(--sauce); font: inherit; font-size: 1.35cqw; line-height: 1.15; cursor: pointer; }
 .tile.owned { background: color-mix(in srgb, var(--owner) 22%, #fff); box-shadow: inset 0 0 0 .35cqw var(--owner); }
@@ -90,7 +90,7 @@ header .btn.ghost { background: rgba(255, 255, 255, .15); color: var(--cream); }
 @media (max-width: 820px) { .step { width: 3.4cqw; height: 3.4cqw; border-width: .4cqw; font-size: 2cqw; } }
 @media (prefers-reduced-motion: reduce) { .token.turn { animation: none; } }
 
-.center { grid-row: 2 / 11; grid-column: 2 / 11; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 1.4cqw; padding: 2cqw; min-height: 0; overflow: auto; background: var(--cream); border-radius: .8cqw; text-align: center; font-size: max(12px, 1.9cqw); }
+.center { grid-row: 2 / calc(var(--mid) + 2); grid-column: 2 / calc(var(--mid) + 2); display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 1.4cqw; padding: 2cqw; min-height: 0; overflow: auto; background: var(--cream); border-radius: .8cqw; text-align: center; font-size: max(12px, 1.9cqw); }
 .round { font-weight: 700; opacity: .7; font-size: .85em; }
 .dice { display: flex; gap: 2cqw; font-size: 9cqw; line-height: 1; min-height: 1em; }
 .dice.rolling { transform: rotate(-4deg); }
@@ -333,4 +333,36 @@ dialog.wide { width: min(94vw, 640px); max-height: 92dvh; }
 /* 좁은 화면의 카메라 버튼은 보드를 덜 가리게 가로로 */
 @media (max-width: 820px) {
   .camera-buttons { right: 50%; transform: translateX(50%); flex-direction: row; }
+}
+
+/* ───────── 터치 기기 ───────── */
+button, .btn, select, summary, .tile, .swatch, .wear, .emote, .local-player { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.view3d canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; outline: none; }
+body.game { overscroll-behavior: none; }
+.game header { padding-top: env(safe-area-inset-top); height: calc(40px + env(safe-area-inset-top)); padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(10px, env(safe-area-inset-right)); }
+.stage .center { padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+
+@media (pointer: coarse) {
+  /* 손가락으로 누르기 좋게: 최소 44px */
+  .btn { min-height: 44px; }
+  .btn.small { min-height: 36px; padding: 6px 14px; }
+  .actions { gap: 10px; }
+  .stage .actions .btn { min-height: 46px; padding: .55em 1em; font-size: 15px; }
+  .camera-buttons .btn { width: 44px; height: 44px; font-size: 20px; }
+  .side-toggle { min-height: 40px; padding: 8px 15px; }
+  .swatch { width: 40px; height: 40px; }
+  .swatch.small { width: 34px; height: 34px; }
+  .side-tabs button { min-height: 38px; }
+  .sell-list .btn { min-height: 40px; }
+  #chat-form input { min-height: 40px; }
+}
+
+/* 가로로 눕힌 휴대폰: 조작 패널을 보드 옆으로 빼서 보드가 가려지지 않게 */
+@media (max-height: 520px) and (orientation: landscape) {
+  .stage { flex-direction: row; }
+  .stage .center, .stage.camera-free .center { position: static; flex: none; transform: none; width: min(300px, 38%); min-width: 0; max-width: none; max-height: none; height: auto; margin: 0; border-radius: 16px 0 0 16px; background: var(--cream); box-shadow: -4px 0 14px rgba(60, 28, 6, .22); order: 2; overflow-y: auto; }
+  .stage .dice { min-height: 0; }
+  .camera-buttons { right: 8px; bottom: 6px; transform: none; flex-direction: column; }
+  .camera-buttons .btn { width: 38px; height: 38px; }
+  .chips { top: 6px; }
 }

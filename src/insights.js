@@ -1,3 +1,5 @@
+import { boardOfGame } from './game/tiles.js';
+
 // 한 판 동안의 통계를 모은다 (순수 함수). 방이 들고 있다가 끝날 때 한 번에 기록한다
 
 export function newMatchStats(now) {
@@ -29,9 +31,14 @@ export function trackStats(stats, events, kind = 'player') {
 /** 리더보드·인사이트에 남길 한 판의 요약. userIds는 플레이어 번호 순서 */
 export function summarizeMatch(gameId, stats, game, userIds, now) {
   const { result } = game;
+  // 칸 통계는 보드 크기와 상관없이 쌓이도록 기본 보드의 칸 번호(key)로 모은다
+  const { tiles } = boardOfGame(game);
+  const tileStats = {};
+  for (const [id, entry] of Object.entries(stats.tiles)) tileStats[tiles[id].key] = entry;
   return {
     gameId,
     ...stats,
+    tiles: tileStats,
     endedAt: now,
     rounds: game.round,
     reason: result.reason,
@@ -44,6 +51,6 @@ export function summarizeMatch(gameId, stats, game, userIds, now) {
       assets: row.assets,
       bankrupt: row.bankrupt,
     })),
-    winnerTiles: game.owner.flatMap((owner, tile) => (owner === result.winner ? [tile] : [])),
+    winnerTiles: game.owner.flatMap((owner, tile) => (owner === result.winner ? [tiles[tile].key] : [])),
   };
 }
