@@ -23,7 +23,7 @@ const TOP = TILE_H; // 칸 윗면 높이
 const GAP = 0.045;
 // 터치 기기(대개 작은 화면·약한 GPU)는 텍스처와 그림자를 낮춰 가볍게 돌린다
 const COARSE = window.matchMedia('(pointer: coarse)').matches;
-const PPU = COARSE ? 180 : 240; // 칸 글자 텍스처의 해상도 (단위당 픽셀). 확대해도 읽히게
+const PPU = 240; // 칸 글자 텍스처의 해상도 (단위당 픽셀). 확대해도 읽히게
 const IDLE_FRAME_MS = 30; // 움직임이 없을 때는 초당 약 30번만 그린다
 const UP = new THREE.Vector3(0, 1, 0);
 const QUARTER = Math.PI / 2;
@@ -48,18 +48,18 @@ function layout(i, length, HALF) {
   const along = HALF - D - W * (k - 0.5);
   if (k === 0) {
     const [x, z] = [[edge, edge], [-edge, edge], [-edge, -edge], [edge, -edge]][side];
-    return { x, z, w: D, d: D, label: [0, 0.65, D, 0.55], art: [0, -0.24, 1.62, 1.22] };
+    return { x, z, w: D, d: D, label: [0, 0.62, D, 0.61], art: [0, -0.26, 1.5, 1.14] };
   }
   if (side === 0 || side === 2) {
     return {
       x: side === 0 ? along : -along, z: side === 0 ? edge : -edge, w: W, d: D,
-      label: [0, 0.535, W, 0.78], art: [0, -0.39, 1.1, 1.02],
+      label: [0, 0.47, W, 0.91], art: [0, -0.45, 0.95, 0.92],
     };
   }
   const outer = side === 1 ? -1 : 1; // 왼쪽 변은 바깥이 -x
   return {
     x: outer * edge, z: side === 1 ? along : -along, w: D, d: W,
-    label: [-outer * 0.435, 0, 0.98, W], art: [outer * 0.49, 0, 0.84, 1.08],
+    label: [-outer * 0.39, 0, 1.07, W], art: [outer * 0.55, 0, 0.7, 1.0],
   };
 }
 
@@ -82,14 +82,15 @@ function makeCanvas(width, height) {
 }
 
 /** 폭에 맞춰 글자 크기를 줄여 쓴다 */
-function fitText(ctx, text, x, y, maxWidth, size, weight = 800) {
+function fitText(ctx, text, x, y, maxWidth, size, weight = 800, outline = false) {
   let px = size;
   ctx.font = `${weight} ${px}px ${FONT}`;
   while (ctx.measureText(text).width > maxWidth && px > 12) {
     px -= 1;
     ctx.font = `${weight} ${px}px ${FONT}`;
   }
-  ctx.fillText(text, x, y);
+  if (outline) ctx.strokeText(text, x, y);
+  else ctx.fillText(text, x, y);
 }
 
 /** 칸 이름을 최대 두 줄로 */
@@ -121,7 +122,7 @@ function drawTileFace(canvas, tile, spec, { label, owner, corner, landmark }) {
   const cx = (ax + spec.w / 2) * PPU;
   const cy = (az + spec.d / 2) * PPU;
   const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, (Math.max(aw, ad) / 2) * PPU);
-  glow.addColorStop(0, `${accent}77`);
+  glow.addColorStop(0, `${accent}40`);
   glow.addColorStop(1, `${accent}00`);
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, width, height);
@@ -142,25 +143,30 @@ function drawTileFace(canvas, tile, spec, { label, owner, corner, landmark }) {
   ctx.save();
   ctx.clip();
   ctx.fillStyle = accent;
-  ctx.fillRect(x, y, w, 15);
+  ctx.fillRect(x, y, w, 24);
   ctx.restore();
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = owner ? '#ffffff' : `${accent}aa`;
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = owner ? '#ffffff' : accent;
   ctx.stroke();
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const middle = x + w / 2;
-  const size = corner ? 50 : 45;
+  const size = corner ? 62 : 58;
   const lines = splitName(ctx, landmark ? `★ ${tile.name}` : tile.name, w - 12, size);
-  const rows = [...lines.map((text) => ({ text, size, weight: 800 })), ...(label ? [{ text: label, size: 38, weight: 800 }] : [])];
-  const room = hgt - 22;
+  const rows = [...lines.map((text) => ({ text, size, weight: 800 })), ...(label ? [{ text: label, size: 50, weight: 900 }] : [])];
+  const room = hgt - 30;
   const wanted = rows.reduce((sum, row) => sum + row.size * 1.14, 0);
   if (wanted > room) for (const row of rows) row.size = Math.floor((row.size * room) / wanted);
   const total = rows.reduce((sum, row) => sum + row.size * 1.14, 0);
-  let cursor = y + 15 + (hgt - 15 - total) / 2;
+  let cursor = y + 24 + (hgt - 24 - total) / 2;
   for (const row of rows) {
-    ctx.fillStyle = owner ? '#ffffff' : row.weight === 800 ? '#4a240c' : '#9a5a1c';
+    // 가장자리를 둘러 배경이 어떻든 또렷하게
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(4, row.size * 0.14);
+    ctx.strokeStyle = owner ? 'rgba(30, 12, 0, .75)' : '#ffffff';
+    ctx.fillStyle = owner ? '#ffffff' : '#2b1203';
+    fitText(ctx, row.text, middle, cursor + row.size * 0.6, w - 12, row.size, row.weight, true);
     fitText(ctx, row.text, middle, cursor + row.size * 0.6, w - 12, row.size, row.weight);
     cursor += row.size * 1.14;
   }
@@ -261,7 +267,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.toneMapping = THREE.NeutralToneMapping;
-  const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), COARSE ? 4 : 16);
+  const anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), COARSE ? 8 : 16);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const draco = new DRACOLoader().setDecoderPath('/vendor/three/draco/');

@@ -366,3 +366,13 @@ body.game { overscroll-behavior: none; }
   .camera-buttons .btn { width: 38px; height: 38px; }
   .chips { top: 6px; }
 }
+
+/* 대기실 채팅 */
+.lobby-chat-list { list-style: none; height: 180px; overflow-y: auto; padding: 6px 8px; border-radius: 10px; background: #fffdf8; font-size: 14px; line-height: 1.55; }
+.lobby-chat-list:empty::before { content: '아직 대화가 없어요.'; opacity: .5; font-size: 12px; }
+.lobby-chat-list li { overflow-wrap: anywhere; }
+.lobby-chat-list b { margin-right: 6px; padding-bottom: 1px; border-bottom: 3px solid var(--c); }
+.lobby-chat-list li.sticker { display: flex; align-items: flex-end; }
+.lobby-chat-list li.sticker img { width: 64px; height: 64px; }
+.lobby-chat-form { flex-direction: row; gap: 5px; }
+.lobby-chat-form input { flex: 1; min-width: 0; }

@@ -100,3 +100,53 @@ export function createChat({ send, onBubble, local }) {
     },
   };
 }
+
+/** 대기실 채팅. 대기실 화면은 다시 그려지므로 요소를 한 번만 만들어 계속 쓴다 */
+export function createLobbyChat({ send }) {
+  const list = h('ul', { class: 'lobby-chat-list', 'aria-live': 'polite' });
+  const input = h('input', { name: 'text', 'aria-label': '채팅 입력', placeholder: '메시지 입력', maxLength: CHAT_MAX_LENGTH, autocomplete: 'off' });
+  const picker = h('div', { class: 'emotes', role: 'group', 'aria-label': '이모티콘', hidden: true },
+    EMOTES.map((emote) => h('button', {
+      type: 'button', class: 'emote', title: emote.name,
+      onclick: () => {
+        send({ type: 'EMOTE', emote: emote.id });
+        picker.hidden = true;
+      },
+    }, emoteImage(emote.id), h('small', {}, emote.name))));
+  const toggle = h('button', {
+    type: 'button', class: 'btn ghost emote-open', 'aria-label': '이모티콘',
+    onclick: () => { picker.hidden = !picker.hidden; },
+  }, emoteImage('laugh'));
+  const form = h('form', {
+    class: 'lobby-chat-form',
+    onsubmit: (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      send({ type: 'CHAT', text });
+      input.value = '';
+    },
+  }, toggle, input, h('button', { class: 'btn primary small' }, '보내기'));
+  const el = h('section', { class: 'card lobby-chat' }, h('h2', {}, '대화'), list, picker, form);
+
+  function append(entry) {
+    const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    const item = h('li', { class: entry.emote ? 'sticker' : '' },
+      h('b', { style: { '--c': entry.color } }, entry.name), bubbleContent(entry));
+    list.append(item);
+    while (list.children.length > KEEP) list.firstChild.remove();
+    const stick = () => { if (atBottom) list.scrollTop = list.scrollHeight; };
+    stick();
+    item.querySelector('img')?.addEventListener('load', stick, { once: true });
+  }
+
+  return {
+    el,
+    add: append,
+    reset(entries) {
+      list.replaceChildren();
+      for (const entry of entries) append(entry);
+      list.scrollTop = list.scrollHeight;
+    },
+  };
+}

@@ -2,7 +2,7 @@
 import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.js';
 import { createBoard, tileImage, landmarkImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
-import { createChat, bubbleContent } from './chat.js';
+import { createChat, createLobbyChat, bubbleContent } from './chat.js';
 import { createSidebar } from './sidebar.js';
 import { createWardrobe } from './wardrobe.js';
 import {
@@ -25,6 +25,7 @@ const chat = createChat({
     if (view?.game) board.speak(entry.seat, bubbleContent(entry), entry.emote ? 'sticker' : 'talk');
   },
 });
+const lobbyChat = createLobbyChat({ send: (message) => session.send(message) });
 const dialog = $('#info');
 let dialogSticky = false;
 let view = null; // 화면에 그려진 상태
@@ -122,9 +123,13 @@ const handlers = {
   onLoggedOut: () => goToLogin(),
   onChat: (entry) => {
     chat.add(entry);
+    lobbyChat.add(entry);
     sidebar.notify();
   },
-  onChatLog: (entries) => chat.reset(entries),
+  onChatLog: (entries) => {
+    chat.reset(entries);
+    lobbyChat.reset(entries);
+  },
   getProfile: () => ({ color: store.get('dm:color'), look: store.get('dm:look') }),
 };
 
@@ -631,5 +636,6 @@ function renderWaiting() {
     isHost
       ? h('button', { type: 'button', class: 'btn primary wide', disabled: online < 2, onclick: () => session.send({ type: 'START' }) },
         online < 2 ? '2명 이상이면 시작할 수 있어요' : `${online}명으로 시작`)
-      : h('p', { class: 'hint center-text' }, '방장이 시작하기를 기다리는 중…'));
+      : h('p', { class: 'hint center-text' }, '방장이 시작하기를 기다리는 중…'),
+    lobbyChat.el);
 }
