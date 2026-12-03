@@ -10,7 +10,7 @@ import { createWardrobe } from './wardrobe.js';
 import {
   GROUPS, CARDS, PLAYER_COLORS, SETTING_LIMITS, ISLAND_FEE, BIKE_FEE, boardOfGame,
   LEVEL_NAMES, LEVEL_MULTIPLIER, FACTORY_RENT, UTIL_MULTIPLIER, ACQUIRE_MULTIPLIER, isOwnable,
-  LANDMARK_LEVEL, maxLevelOf, levelCost,
+  LANDMARK_LEVEL, maxLevelOf, levelCost, THEME_LABELS,
 } from './shared/tiles.js';
 import { rentFor, totalAssets, saleOf, liquidationValue, acquirePrice, isProtected } from './shared/rules.js';
 import { cardEventText, targetSummary } from './card-text.js';
@@ -43,7 +43,7 @@ let queue = Promise.resolve();
 // 보드는 판의 칸 수(32·36·40)에 맞춰 만들므로 첫 게임 상태가 온 뒤에 띄우고,
 // 다른 크기의 판이 시작되면 다시 만든다. 나머지 코드는 이 board만 부른다.
 let current = null;
-let currentSize = null;
+let currentKey = null; // 칸 수와 테마
 let use3d = store.get('dm:view', '3d') === '3d';
 const board = new Proxy({}, { get: (_, name) => (...args) => current?.[name](...args) });
 const tilesOf = (game) => boardOfGame(game).tiles;
@@ -57,17 +57,19 @@ toggle.addEventListener('click', () => {
 
 /** game에 맞는 보드를 준비한다. 새로 만들었으면 true */
 async function ensureBoard(game) {
-  const size = boardOfGame(game).size;
-  if (current && currentSize === size) return false;
+  const theme = game.settings?.theme ?? 'classic';
+  const key = `${boardOfGame(game).size}:${theme}`;
+  if (current && currentKey === key) return false;
   current?.destroy?.();
   current = null;
-  current = await openBoard(boardOfGame(game));
-  currentSize = size;
+  document.body.dataset.theme = theme;
+  current = await openBoard(boardOfGame(game), theme);
+  currentKey = key;
   return true;
 }
 
 /** 3D 보드를 띄운다. 2D를 골랐거나 WebGL이 안 되면 평면 보드 */
-async function openBoard(def) {
+async function openBoard(def, theme) {
   const click = (id) => onTileClick(id);
   const center = $('#center');
   if (use3d) {
@@ -80,7 +82,7 @@ async function openBoard(def) {
     $('#play').hidden = false; // 크기를 알아야 카메라를 맞출 수 있다
     try {
       const { createBoard3D } = await import('./board3d.js');
-      const created = await createBoard3D($('#view'), $('#dice'), click, def);
+      const created = await createBoard3D($('#view'), $('#dice'), click, def, theme);
       created.setQuality(store.get('dm:quality', 'auto'));
       $('#loading')?.remove();
       return created;
@@ -612,7 +614,7 @@ function renderWaiting() {
   const form = isHost ? settingsForm(SETTING_LIMITS, settings) : null;
   form?.el.addEventListener('change', () => session.send({ type: 'SETTINGS', settings: form.read() }));
 
-  const summary = `최대 ${settings.maxPlayers}명 · 시작 ${won(settings.startMoney)} · ${settings.maxRounds}라운드 · ${settings.boardSize ?? 40}칸`
+  const summary = `최대 ${settings.maxPlayers}명 · 시작 ${won(settings.startMoney)} · ${settings.maxRounds}라운드 · ${settings.boardSize ?? 40}칸 · ${THEME_LABELS[settings.theme] ?? THEME_LABELS.classic}`
     + `${settings.monopolyWin ? ' · 독점 승리' : ''}${settings.manualSell ? ' · 직접 매각' : ''}`;
 
   root.replaceChildren(

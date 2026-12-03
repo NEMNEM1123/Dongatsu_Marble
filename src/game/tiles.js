@@ -183,6 +183,12 @@ export const SETTING_LIMITS = {
 
 export const BOARD_LABELS = { 32: '32칸 (빠르게)', 36: '36칸', 40: '40칸 (기본)' };
 
+/** 보드와 주변 풍경의 테마. 2D·3D 보드가 같은 id를 쓴다 */
+export const THEME_LABELS = Object.freeze({
+  classic: '돈가스 식탁', city: '도시', beach: '바닷가', snow: '눈 마을', hanok: '한옥 마을', space: '우주 기지',
+});
+export const THEME_IDS = Object.freeze(Object.keys(THEME_LABELS));
+
 export function normalizeSettings(input = {}) {
   const out = {};
   for (const [key, { min, max, def }] of Object.entries(SETTING_LIMITS)) {
@@ -191,6 +197,7 @@ export function normalizeSettings(input = {}) {
   }
   const size = Number(input?.boardSize);
   out.boardSize = BOARD_SIZES.includes(size) ? size : DEFAULT_BOARD_SIZE;
+  out.theme = THEME_IDS.includes(input?.theme) ? input.theme : THEME_IDS[0];
   out.monopolyWin = input?.monopolyWin === true;
   out.manualSell = input?.manualSell === true;
   return out;

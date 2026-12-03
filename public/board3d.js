@@ -12,6 +12,7 @@ import { loadAvatarParts, buildAvatar } from './avatar3d.js';
 import { h, won } from './dom.js';
 import { GROUPS, LANDMARK_LEVEL, isOwnable } from './shared/tiles.js';
 import { rentFor } from './shared/rules.js';
+import { createScenery, themeOf } from './scenery3d.js';
 
 // ───────── 배치 ─────────
 
@@ -34,6 +35,9 @@ const DRONE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Key
 const QUARTER = Math.PI / 2;
 const STEP_MS = 150;
 const DICE_SIZE = 0.78;
+const SHADOW_RANGE = 15; // 그림자를 드리우는 범위 (40칸 보드 기준)
+const GROUND_Y = -0.57; // 식탁 밑면, 풍경이 서는 높이
+const VIEW_MARGIN = 1.2; // 처음 시점에서 둘레 풍경이 보이도록 물러서는 정도
 const LANDMARK_WIDTH = 1.3;
 const LANDMARK_HEIGHT = 2.2;
 const FONT = '"Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif';
@@ -112,13 +116,13 @@ function splitName(ctx, name, maxWidth, size) {
   return best.lines;
 }
 
-function drawTileFace(canvas, tile, spec, { label, owner, corner, landmark }) {
+function drawTileFace(canvas, tile, spec, { label, owner, corner, landmark, tones }) {
   const ctx = canvas.getContext('2d');
   const { width, height } = canvas;
   const accent = tile.type === 'prop' ? GROUPS[tile.group].color : TYPE_COLORS[tile.type];
   const base = ctx.createLinearGradient(0, 0, 0, height);
-  base.addColorStop(0, '#fffdf6');
-  base.addColorStop(1, '#fbeccb');
+  base.addColorStop(0, tones[0]);
+  base.addColorStop(1, tones[1]);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, width, height);
 
@@ -178,22 +182,67 @@ function drawTileFace(canvas, tile, spec, { label, owner, corner, landmark }) {
   ctx.restore();
 }
 
-/** 보드 안쪽 바닥: 체크 식탁보와 로고 */
-function floorTexture(anisotropy) {
+/** 보드 안쪽 바닥의 무늬 */
+function drawPattern(ctx, size, { accent, pattern }) {
+  ctx.fillStyle = ctx.strokeStyle = accent;
+  const step = size / 16;
+  const dot = (x, y, r) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  // 정해진 자리에 흩뿌리기
+  const spread = (i, k) => ((Math.sin(i * k) * 43758.5453) % 1 + 1) % 1 * size;
+  if (pattern === 'check') {
+    for (let i = 0; i < 16; i += 2) {
+      ctx.fillRect(i * step, 0, step, size);
+      ctx.fillRect(0, i * step, size, step);
+    }
+  } else if (pattern === 'streets') {
+    for (let i = 2; i < 16; i += 4) {
+      ctx.fillStyle = accent;
+      ctx.fillRect(i * step, 0, step * 0.8, size);
+      ctx.fillRect(0, i * step, size, step * 0.8);
+    }
+    ctx.fillStyle = 'rgba(255, 255, 255, .85)';
+    for (let i = 2; i < 16; i += 4) {
+      for (let t = 0; t < size; t += 70) {
+        ctx.fillRect(i * step + step * 0.38, t, 8, 36);
+        ctx.fillRect(t, i * step + step * 0.38, 36, 8);
+      }
+    }
+  } else if (pattern === 'waves') {
+    ctx.lineWidth = 10;
+    for (let y = 60; y < size; y += 120) {
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 20) ctx.lineTo(x, y + Math.sin(x / 55) * 20);
+      ctx.stroke();
+    }
+  } else if (pattern === 'planks') {
+    ctx.lineWidth = 7;
+    for (let row = 0; row < 12; row++) {
+      const y = (row * size) / 12;
+      if (row % 2) ctx.fillRect(0, y, size, size / 12);
+      ctx.strokeRect(-10, y, size + 20, size / 12);
+      for (let x = (row % 3) * 230; x < size; x += 690) ctx.strokeRect(x, y, 2, size / 12);
+    }
+  } else {
+    // 눈송이와 별
+    for (let i = 1; i <= 340; i++) dot(spread(i, 12.9898), spread(i, 78.233), pattern === 'stars' ? 2 + (i % 4) : 6 + (i % 9));
+  }
+}
+
+/** 보드 안쪽 바닥: 테마 무늬와 로고 */
+function floorTexture(anisotropy, theme) {
   const size = 2048; // 그리는 좌표 기준. 실제 픽셀은 기기에 맞춰 줄인다
   const pixels = COARSE ? 1024 : size;
   const canvas = makeCanvas(pixels, pixels);
   const ctx = canvas.getContext('2d');
   ctx.scale(pixels / size, pixels / size);
-  ctx.fillStyle = '#f8e7c4';
+  ctx.fillStyle = theme.floor.base;
   ctx.fillRect(0, 0, size, size);
-  const step = size / 16;
-  ctx.fillStyle = 'rgba(214, 96, 52, .11)';
-  for (let i = 0; i < 16; i += 2) {
-    ctx.fillRect(i * step, 0, step, size);
-    ctx.fillRect(0, i * step, size, step);
-  }
-  ctx.strokeStyle = 'rgba(150, 82, 30, .55)';
+  drawPattern(ctx, size, theme.floor);
+  ctx.strokeStyle = theme.floor.line;
   ctx.lineWidth = 12;
   ctx.strokeRect(46, 46, size - 92, size - 92);
   ctx.lineWidth = 4;
@@ -207,14 +256,14 @@ function floorTexture(anisotropy) {
   const logo = (text, y, px) => {
     ctx.font = `900 ${px}px ${FONT}`;
     ctx.lineWidth = px * 0.2;
-    ctx.strokeStyle = '#5a2e12';
+    ctx.strokeStyle = theme.logo[2];
     ctx.strokeText(text, size / 2, y + px * 0.05);
     ctx.lineWidth = px * 0.11;
     ctx.strokeStyle = '#fffaf0';
     ctx.strokeText(text, size / 2, y);
     const fill = ctx.createLinearGradient(0, y - px / 2, 0, y + px / 2);
-    fill.addColorStop(0, '#ffab2e');
-    fill.addColorStop(1, '#d9480f');
+    fill.addColorStop(0, theme.logo[0]);
+    fill.addColorStop(1, theme.logo[1]);
     ctx.fillStyle = fill;
     ctx.fillText(text, size / 2, y);
   };
@@ -252,7 +301,8 @@ const DIE_UP = {
 
 // ───────── 보드 ─────────
 
-export async function createBoard3D(stage, diceRoot, onTileClick, def) {
+export async function createBoard3D(stage, diceRoot, onTileClick, def, themeId) {
+  const theme = themeOf(themeId);
   const { side: length, size: boardSize, tiles, landmarkTiles } = def;
   // 칸 수에 따라 보드 크기가 달라진다
   const HALF = (2 * D + (length - 1) * W) / 2;
@@ -302,13 +352,16 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   scene.environmentIntensity = 0.38;
   pmrem.dispose();
 
-  scene.add(new THREE.HemisphereLight('#fff6e6', '#b98a5e', 1.05));
-  const sun = new THREE.DirectionalLight('#fff1d8', 2.1);
+  scene.background = new THREE.Color(theme.sky);
+  // 먼 풍경은 하늘빛에 녹아든다. 거리는 카메라를 놓을 때 정한다
+  scene.fog = new THREE.Fog(theme.sky, 60, 120);
+  scene.add(new THREE.HemisphereLight(...theme.light));
+  const sun = new THREE.DirectionalLight(...theme.sun);
   sun.position.set(-7, 15, 8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(COARSE ? 1024 : 2048, COARSE ? 1024 : 2048);
-  sun.shadow.camera.left = sun.shadow.camera.bottom = -11 * fit;
-  sun.shadow.camera.right = sun.shadow.camera.top = 11 * fit;
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -SHADOW_RANGE * fit;
+  sun.shadow.camera.right = sun.shadow.camera.top = SHADOW_RANGE * fit;
   sun.shadow.camera.near = 4;
   sun.shadow.camera.far = 36;
   sun.shadow.bias = -0.0004;
@@ -357,20 +410,25 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   // ── 식탁과 바닥 ──
   const table = new THREE.Mesh(
     new RoundedBoxGeometry(HALF * 2 + 0.7, 0.55, HALF * 2 + 0.7, 4, 0.22),
-    new THREE.MeshStandardMaterial({ color: '#8a4f22', roughness: 0.55 }));
+    new THREE.MeshStandardMaterial({ color: theme.table, roughness: 0.55 }));
   table.position.y = -0.285;
   table.receiveShadow = true;
   scene.add(table);
 
-  const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.22 }));
-  shadowCatcher.rotation.x = -Math.PI / 2;
-  shadowCatcher.position.y = -0.58;
-  shadowCatcher.receiveShadow = true;
-  scene.add(shadowCatcher);
+  const ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: theme.ground, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = GROUND_Y - 0.01;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  const scenery = createScenery(themeId, { edge: HALF + 0.35, fit, coarse: COARSE, shadowRange: SHADOW_RANGE * fit });
+  scenery.surroundings.position.y = GROUND_Y;
+  scene.add(scenery.surroundings);
 
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(INNER * 2 - 0.1, INNER * 2 - 0.1),
-    new THREE.MeshStandardMaterial({ map: floorTexture(anisotropy), roughness: 0.92 }));
+    new THREE.MeshStandardMaterial({ map: floorTexture(anisotropy, theme), roughness: 0.92 }));
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = 0.002;
   floor.receiveShadow = true;
@@ -393,12 +451,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
   const mascot = decorate('mascot', 0, -2.5, 1.5);
   decorate('card', -2.4, -2.2, 1.15, 0.2);
   decorate('tile39', 2.4, -2.2, 1.1, -0.2);
-  for (const side of [-1, 1]) {
-    decorate('tree', side * 4.45, -4.35, 1.35, side);
-    decorate('tree', side * 3.45, -4.6, 0.9, side * 2);
-    decorate('tree', side * 4.5, 4.4, 0.75, side * 3);
-    decorate('lamp', side * 4.55, -1.35, 1.2);
-  }
+  middle.add(scenery.center);
 
   // ── 칸 ──
   const hitTargets = [];
@@ -998,10 +1051,13 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     controls.enableDamping = false;
     controls.update();
     controls.enableDamping = true;
+    distance *= VIEW_MARGIN;
+    scene.fog.near = distance + 14;
+    scene.fog.far = distance + 55;
     controls.target.copy(target);
     camera.position.copy(target).addScaledVector(back, distance);
     controls.minDistance = distance * 0.14;
-    controls.maxDistance = distance * 2;
+    controls.maxDistance = distance * 2.2;
     controls.update();
     home.position.copy(camera.position);
     home.target.copy(controls.target);
@@ -1318,7 +1374,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
     if (signature !== cell.signature) {
       cell.signature = signature;
       drawTileFace(cell.canvas, tile, cell.spec, {
-        label, owner: color, corner: tile.id % length === 0, landmark: isLandmarkTile(tile.id),
+        label, owner: color, corner: tile.id % length === 0, landmark: isLandmarkTile(tile.id), tones: theme.face,
       });
       cell.texture.needsUpdate = true;
       cell.body.material.color.set(color ?? cell.accent);
@@ -1386,6 +1442,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
       arrow.position.y += 1.72 + (reducedMotion ? 0 : Math.sin(now / 240) * 0.09);
       arrow.rotation.y = now / 600;
     }
+    if (!reducedMotion) scenery.update(now / 1000);
     if (held.size) fly(seconds);
     moving = controls.update();
     followCamera();
@@ -1519,6 +1576,7 @@ export async function createBoard3D(stage, diceRoot, onTileClick, def) {
         cell.pickFrame.material.dispose();
         cell.gold?.material.dispose();
       }
+      scenery.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
     },

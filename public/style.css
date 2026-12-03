@@ -383,3 +383,20 @@ body.game { overscroll-behavior: none; }
 .lobby-chat-list li.sticker img { width: 64px; height: 64px; }
 .lobby-chat-form { flex-direction: row; gap: 5px; }
 .lobby-chat-form input { flex: 1; min-width: 0; }
+
+/* 테마별 2D 보드: 판 테두리, 가운데 바닥, 판 밖 배경 */
+body.game[data-theme='city'] .flat { background: linear-gradient(transparent 55%, #5d6b7c 55%), repeating-linear-gradient(90deg, #8fa6bf 0 46px, transparent 46px 54px, #6d7f96 54px 92px, transparent 92px 100px), #bcdcf5; border-radius: 16px; }
+body.game[data-theme='city'] .board { background: #46505c; }
+body.game[data-theme='city'] .board .center { background: #e3eaf2; }
+body.game[data-theme='beach'] .flat { background: linear-gradient(#aee4f7 0 35%, #2fb4cf 35% 70%, #f3d99b 70%); border-radius: 16px; }
+body.game[data-theme='beach'] .board { background: #a8713f; }
+body.game[data-theme='beach'] .board .center { background: #fff0c9; }
+body.game[data-theme='snow'] .flat { background: radial-gradient(circle, #fff 3px, transparent 4px) 0 0 / 46px 46px, #9fb8d6; border-radius: 16px; }
+body.game[data-theme='snow'] .board { background: #6d4a37; }
+body.game[data-theme='snow'] .board .center { background: #eef5fc; }
+body.game[data-theme='hanok'] .flat { background: repeating-linear-gradient(90deg, #47515d 0 14px, #353c46 14px 20px); border-radius: 16px; }
+body.game[data-theme='hanok'] .board { background: #5b3a22; }
+body.game[data-theme='hanok'] .board .center { background: #f6e6c8; }
+body.game[data-theme='space'] .flat { background: radial-gradient(circle, #fff 1px, transparent 2px) 0 0 / 38px 38px, #0d0f2b; border-radius: 16px; }
+body.game[data-theme='space'] .board { background: #3a3f6e; }
+body.game[data-theme='space'] .board .center { background: #e4e7ff; }
