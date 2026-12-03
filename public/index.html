@@ -11,6 +11,10 @@
   </script>
 </head>
 <body class="lobby">
+  <div class="lobby-tools">
+    <button id="help" class="btn small" type="button">? 게임 방법</button>
+    <button id="settings" class="btn small" type="button">⚙ 설정</button>
+  </div>
   <main class="home">
     <header class="intro">
       <img class="hero" src="/assets/hero.webp" width="1100" height="620" alt="요리사 모자를 쓴 돈가스 캐릭터와 돈가스 요리들">
@@ -127,6 +131,7 @@
     </div>
   </main>
 
+  <dialog id="info"></dialog>
   <dialog id="wear-dialog" class="wide"></dialog>
   <script type="module" src="/lobby.js"></script>
 </body>

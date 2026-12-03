@@ -3,6 +3,8 @@ import { $, h, won, toast, store, api, colorPicker, settingsForm } from './dom.j
 import { createBoard, tileImage, landmarkImage, sleep } from './board.js';
 import { localSession, onlineSession } from './session.js';
 import { createChat, createLobbyChat, bubbleContent } from './chat.js';
+import { viewSettings } from './view-settings.js';
+import { openTutorial } from './tutorial.js';
 import { createSidebar } from './sidebar.js';
 import { createWardrobe } from './wardrobe.js';
 import {
@@ -98,22 +100,9 @@ async function openBoard(def) {
 
 // ───────── 설정 ─────────
 
-const QUALITIES = { auto: '자동', low: '낮음 (가벼움)', normal: '보통', high: '높음', ultra: '최고 (고사양)' };
-
+$('#help').addEventListener('click', openTutorial);
 $('#settings').addEventListener('click', () => {
-  const saved = store.get('dm:quality', 'auto');
-  const select = h('select', {
-    onchange: () => {
-      store.set('dm:quality', select.value);
-      board.setQuality(select.value);
-    },
-  }, Object.entries(QUALITIES).map(([value, label]) => h('option', { value, selected: value === saved }, label)));
-  showDialog(h('div', { class: 'stack' },
-    h('h2', {}, '설정'),
-    use3d
-      ? h('label', { class: 'field' }, h('span', {}, '3D 화질 (해상도)'), select)
-      : h('p', { class: 'hint' }, '화질 설정은 3D 보기에서 쓸 수 있어요.'),
-    h('p', { class: 'hint' }, '시점 조작: WASD 이동 · Q/E 회전 · R/F 확대/축소 · 0 판 전체 보기. 마우스는 왼쪽 끌기로 회전, 오른쪽 끌기로 이동, 휠로 확대해요.')));
+  showDialog(viewSettings({ use3d, onQuality: (value) => board.setQuality(value) }));
 });
 
 // ───────── 연결 ─────────

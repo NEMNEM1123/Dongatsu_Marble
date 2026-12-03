@@ -3,12 +3,27 @@ import { PLAYER_COLORS, SETTING_LIMITS, normalizeSettings } from './shared/tiles
 import { createGame } from './shared/rules.js';
 import { normalizeLook, PRESET_LOOKS } from './shared/looks.js';
 import { createWardrobe } from './wardrobe.js';
+import { viewSettings } from './view-settings.js';
+import { openTutorial, openTutorialOnce } from './tutorial.js';
 import { CLIENT_VERSION } from './shared/version.js';
 
 // 초대 링크로 왔다가 로그인하러 온 경우 돌아갈 방
 const nextRoom = /^[A-Z]{4}$/.exec(new URLSearchParams(location.search).get('next') ?? '')?.[0] ?? null;
 
 const goToRoom = (code) => { location.href = `/game.html?room=${code}`; };
+
+// ───────── 설정 ─────────
+
+$('#settings').addEventListener('click', () => {
+  const dialog = $('#info');
+  dialog.replaceChildren(h('div', { class: 'dialog-body' },
+    viewSettings(),
+    h('div', { class: 'dialog-buttons' },
+      h('button', { type: 'button', class: 'btn ghost', onclick: () => dialog.close() }, '닫기'))));
+  dialog.showModal();
+});
+
+$('#help').addEventListener('click', openTutorial);
 
 // ───────── 메뉴 탭 ─────────
 
@@ -285,3 +300,4 @@ loadMe();
 // 초대 링크로 왔으면 로그인부터
 const wanted = location.hash.slice(1);
 showTab(!nextRoom && TAB_NAMES.includes(wanted) ? wanted : 'online');
+if (!nextRoom) openTutorialOnce(); // 초대받아 온 사람은 바로 들어가게 둔다

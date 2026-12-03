@@ -303,6 +303,13 @@ header .btn.ghost { background: rgba(255, 255, 255, .15); color: var(--cream); }
   .logo { font-size: 56px; }
 }
 
+.lobby-tools { display: flex; gap: 6px; position: absolute; top: calc(10px + env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); z-index: 4; }
+
+.tutorial .portrait { width: 140px; height: 140px; object-fit: contain; }
+.tutorial ul { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; font-size: 14px; line-height: 1.5; }
+.tutorial .dialog-buttons { align-items: center; }
+.tutorial .dialog-buttons .hint { margin-right: auto; }
+
 /* ───────── 옷장 ───────── */
 .wardrobe { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px; }
 .wardrobe-left { display: flex; flex-direction: column; gap: 8px; }
